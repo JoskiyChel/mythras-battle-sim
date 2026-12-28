@@ -1,0 +1,24 @@
+{
+  "name": "mythras-battle-sim",
+  "version": "1.0.0",
+  "description": "Пошаговый браузерный симулятор боя по правилам Mythras",
+  "private": true,
+  "main": "server.mjs",
+  "scripts": {
+    "dev": "node server.mjs",
+    "start": "node server.mjs",
+    "build": "node scripts/build.mjs",
+    "test": "node --test tests/rules.test.mjs tests/battle.test.mjs tests/custom.test.mjs tests/magic.test.mjs tests/maps.test.mjs tests/expanded.test.mjs",
+    "test:e2e": "node tests/e2e.mjs",
+    "test:e2e:extra": "node tests/e2e-extra.mjs",
+    "test:e2e:expanded": "node tests/e2e-expanded.mjs"
+  },
+  "keywords": ["mythras", "trpg", "vtt", "battle-simulator", "d100", "foundry-vtt"],
+  "author": "",
+  "license": "ISC",
+  "type": "module",
+  "devDependencies": {
+    "esbuild": "^0.28.2",
+    "playwright-core": "^1.66.1"
+  }
+}

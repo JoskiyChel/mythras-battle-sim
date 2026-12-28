@@ -1,0 +1,184 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#10110e">
+  <meta name="description" content="Клинки Мифраса — пошаговый настольный симулятор боя по правилам Mythras: инициатива, Очки действий, спецэффекты, локации попадания и ранения.">
+  <title>Клинки Мифраса — симулятор боя Mythras</title>
+  <link rel="icon" href="assets/favicon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="assets/fonts/fonts.css">
+  <link rel="stylesheet" href="src/styles/base.css">
+  <link rel="stylesheet" href="src/styles/landing.css">
+  <link rel="stylesheet" href="src/styles/game.css">
+  <link rel="stylesheet" href="src/styles/flows.css">
+  <link rel="stylesheet" href="src/styles/editor.css">
+</head>
+<body>
+  <!-- Иконки интерфейса (оригинальный набор в стиле контурных гравюр) -->
+  <svg xmlns="http://www.w3.org/2000/svg" class="svg-sprite" aria-hidden="true">
+    <symbol id="i-sword" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M14.5 17.5 3 6V3h3l11.5 11.5"/><path d="m13 19 6-6"/><path d="m16 16 4 4"/><path d="m19 21 2-2"/></symbol>
+    <symbol id="i-shield" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10Z"/><path d="M12 7v9M9 11h6"/></symbol>
+    <symbol id="i-bow" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 4c9 0 16 7 16 16"/><path d="M4 4 20 20"/><path d="m3 6 3-3M17 21l4-1-1-4"/><path d="M4 4 2 9l5-1"/></symbol>
+    <symbol id="i-move" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2v20M2 12h20"/><path d="m8 6 4-4 4 4M8 18l4 4 4-4M6 8l-4 4 4 4M18 8l4 4-4 4"/></symbol>
+    <symbol id="i-swap" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M8 3 4 7l4 4M4 7h16M16 21l4-4-4-4M20 17H4"/></symbol>
+    <symbol id="i-reload" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M20 12a8 8 0 1 1-2.3-5.7"/><path d="M20 4v4h-4"/></symbol>
+    <symbol id="i-target" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="8"/><circle cx="12" cy="12" r="3"/><path d="M12 1v4M12 19v4M1 12h4M19 12h4"/></symbol>
+    <symbol id="i-hourglass" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 2h12M6 22h12M7 2c0 5 5 6 5 10 0-4 5-5 5-10M7 22c0-5 5-6 5-10 0 4 5 5 5 10"/></symbol>
+    <symbol id="i-skip" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m5 5 10 7-10 7V5ZM19 5v14"/></symbol>
+    <symbol id="i-clover" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 12C8 8 4 11 6 14s6 1 6-2Zm0 0c4-4 8-1 6 2s-6 1-6-2Zm0 0c-4 4-1 8 2 6s1-6-2-6Zm0 0c4 4 1 8-2 6s-1-6 2-6Z"/></symbol>
+    <symbol id="i-d20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2 21 7v10l-9 5-9-5V7Z"/><path d="m12 2-4 7 4 13 4-13-4-7ZM3 7l5 2 4-2 4 2 5-2M3 17l5-5 4 13 4-13 5 5"/></symbol>
+    <symbol id="i-heart" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M20.8 4.6a5.5 5.5 0 0 0-7.8 0L12 5.6l-1-1a5.5 5.5 0 0 0-7.8 7.8l1 1L12 21l7.8-7.6 1-1a5.5 5.5 0 0 0 0-7.8Z"/></symbol>
+    <symbol id="i-skull" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2a8 8 0 0 0-8 8c0 3 1.5 5 4 6v4h8v-4c2.5-1 4-3 4-6a8 8 0 0 0-8-8Z"/><circle cx="9" cy="12" r="1.5"/><circle cx="15" cy="12" r="1.5"/><path d="M10 18v2M14 18v2"/></symbol>
+    <symbol id="i-alert" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3 2 21h20L12 3Z"/><path d="M12 9v5M12 17.5v.5"/></symbol>
+    <symbol id="i-book" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20V3H6.5A2.5 2.5 0 0 0 4 5.5v14Z"/><path d="M4 19.5A2.5 2.5 0 0 0 6.5 22H20v-5"/><path d="M8 7h8M8 11h6"/></symbol>
+    <symbol id="i-help" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><path d="M9.1 9a3 3 0 1 1 5.8 1c0 2-3 2-3 4M12 17.5v.5"/></symbol>
+    <symbol id="i-menu" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M4 7h16M4 12h16M4 17h16"/></symbol>
+    <symbol id="i-x" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="m6 6 12 12M18 6 6 18"/></symbol>
+    <symbol id="i-sound" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M11 5 6 9H2v6h4l5 4V5Z"/><path d="M15.5 8.5a5 5 0 0 1 0 7M18.5 5.5a9 9 0 0 1 0 13"/></symbol>
+    <symbol id="i-mute" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M11 5 6 9H2v6h4l5 4V5Z"/><path d="m16 9 5 6M21 9l-5 6"/></symbol>
+    <symbol id="i-undo" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 14 4 9l5-5"/><path d="M4 9h10a6 6 0 0 1 0 12h-3"/></symbol>
+    <symbol id="i-user" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="8" r="4"/><path d="M4 21c0-4 3.5-7 8-7s8 3 8 7"/></symbol>
+    <symbol id="i-crown" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m2 18 2-11 5 5 3-7 3 7 5-5 2 11Z"/><path d="M2 22h20"/></symbol>
+    <symbol id="i-chevron-down" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m6 9 6 6 6-6"/></symbol>
+    <symbol id="i-chevron-right" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m9 6 6 6-6 6"/></symbol>
+    <symbol id="i-arrow-right" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12h14M13 6l6 6-6 6"/></symbol>
+    <symbol id="i-plus" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></symbol>
+    <symbol id="i-minus" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M5 12h14"/></symbol>
+    <symbol id="i-check" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="m4 12 5 5L20 6"/></symbol>
+    <symbol id="i-flag" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M5 22V3M5 4h13l-3 4 3 4H5"/></symbol>
+    <symbol id="i-clock" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></symbol>
+    <symbol id="i-eye" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M2 12s4-7 10-7 10 7 10 7-4 7-10 7S2 12 2 12Z"/><circle cx="12" cy="12" r="3"/></symbol>
+    <symbol id="i-drop" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2s7 8 7 13a7 7 0 0 1-14 0c0-5 7-13 7-13Z"/></symbol>
+    <symbol id="i-sparkle" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m12 3 1.8 5.2L19 10l-5.2 1.8L12 17l-1.8-5.2L5 10l5.2-1.8Z"/><path d="m19 16 .8 2.2L22 19l-2.2.8L19 22l-.8-2.2L16 19l2.2-.8Z"/></symbol>
+    <symbol id="i-bandage" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="8" width="20" height="8" rx="4" transform="rotate(-35 12 12)"/><path d="m8 10 6 6M10 8l1 2M13 15l2 1"/></symbol>
+    <symbol id="i-hand" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M8 11V5a1.5 1.5 0 0 1 3 0v6M11 11V4a1.5 1.5 0 0 1 3 0v7M14 11V6a1.5 1.5 0 0 1 3 0v8M17 10a1.5 1.5 0 0 1 3 0v5c0 4-3 7-7 7h-1c-3 0-5-2-7-5l-2-4a1.6 1.6 0 0 1 2.7-1.7L8 14"/></symbol>
+    <symbol id="i-shield-half" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10Z"/><path d="M12 2v20M5 12h7" opacity=".65"/></symbol>
+    <symbol id="i-lock" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="10" width="16" height="11" rx="2"/><path d="M8 10V7a4 4 0 0 1 8 0v3"/></symbol>
+    <symbol id="i-star" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m12 2 2.9 6.2 6.8.9-5 4.7 1.3 6.7L12 17.3 5.9 20.5 7.2 13.8l-5-4.7 6.8-.9Z"/></symbol>
+    <symbol id="i-trophy" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M7 3h10v6a5 5 0 0 1-10 0V3Z"/><path d="M7 5H3v2a4 4 0 0 0 4 4M17 5h4v2a4 4 0 0 1-4 4M12 14v4M8 21h8M9 18h6"/></symbol>
+    <symbol id="i-settings" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.9l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.9-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.2a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.9.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.9 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.2a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.9l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.9.3h.1a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.2a1.7 1.7 0 0 0 1 1.5h.1a1.7 1.7 0 0 0 1.9-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.9v.1a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.2a1.7 1.7 0 0 0-1.4 1Z"/></symbol>
+    <symbol id="i-grid" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="18" height="18" rx="2"/><path d="M3 9h18M3 15h18M9 3v18M15 3v18"/></symbol>
+    <symbol id="i-paw" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="6" cy="9" r="2"/><circle cx="10" cy="4.5" r="2"/><circle cx="15" cy="5" r="2"/><circle cx="19" cy="10" r="2"/><path d="M8 15c0-3 3-6 6-6 4 0 6 3 6 6 0 4-3 6-6 6-2 0-3-1-4-1s-2 1-3 1c-2 0-4-2-4-5 0-1 2-3 5-1Z" transform="translate(-1 -1)"/></symbol>
+    <symbol id="i-info" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><path d="M12 11v6M12 7.5v.5"/></symbol>
+    <symbol id="i-helmet" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 14a8 8 0 0 1 16 0v4l-4 2v-5H8v5l-4-2v-4Z"/><path d="M12 6c-2-3-6-3-8-1 3 0 5 1 6 3M12 12v5"/></symbol>
+    <symbol id="i-soundwave" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12h2l3-7 4 14 4-12 3 5h2"/></symbol>
+    <symbol id="i-copy" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="8" y="8" width="12" height="12" rx="2"/><path d="M16 8V6a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h2"/></symbol>
+  </svg>
+
+  <div id="app">
+    <!-- ═══════════════ ЛЕНДИНГ ═══════════════ -->
+    <section id="landing" class="landing" aria-label="Главное меню">
+      <div class="landing-shade" aria-hidden="true"></div>
+      <header class="landing-nav">
+        <a class="brand brand--landing" href="#" data-action="go-landing" aria-label="Клинки Мифраса">
+          <span class="brand-mark"><svg class="icon"><use href="#i-helmet"></use></svg></span>
+          <span class="brand-text"><strong>КЛИНКИ МИФРАСА</strong><small>симулятор боя · d100</small></span>
+        </a>
+        <nav class="landing-links">
+          <button class="nav-link" type="button" data-action="open-howto"><svg class="icon"><use href="#i-book"></use></svg>Как играть</button>
+          <button class="nav-link" type="button" data-action="open-reference"><svg class="icon"><use href="#i-shield"></use></svg>Справочник</button>
+          <button class="nav-link" type="button" data-action="open-editor"><svg class="icon"><use href="#i-settings"></use></svg>Редактор бойцов</button>
+        </nav>
+      </header>
+      <main class="landing-main">
+        <div class="hero-copy">
+          <div class="eyebrow"><span class="eyebrow-line"></span>Настольный симулятор сражений</div>
+          <h1 class="hero-title"><span>Клинки</span><em>Мифраса</em></h1>
+          <p class="hero-lead">Пошаговый бой по правилам Mythras: инициатива, циклы Очков действий, встречные броски d100, спецэффекты и ранения по локациям. Каждый боец на поле — под рукой игрока или Мастера.</p>
+          <div class="hero-actions">
+            <button id="continueBtn" class="btn btn-gold btn-lg is-hidden" type="button"><span class="btn-icon"><svg class="icon"><use href="#i-flag"></use></svg></span><span id="continueLabel">Продолжить бой</span></button>
+            <button class="btn btn-ghost btn-lg" type="button" data-action="open-howto"><svg class="icon"><use href="#i-book"></use></svg>Правила за минуту</button>
+          </div>
+          <ul class="hero-features" aria-label="Особенности">
+            <li><strong>0 ИИ</strong><span>только решения людей</span></li>
+            <li><strong>36</strong><span>спецэффектов в бою</span></li>
+            <li><strong>Свободное поле</strong><span>дистанции в метрах, без клеток</span></li>
+          </ul>
+        </div>
+        <section class="scenario-section" aria-label="Сценарии">
+          <div class="scenario-head">
+            <div>
+              <span class="section-kicker">Выберите, где скрестятся клинки</span>
+              <h2>Сценарии и свой бой</h2>
+            </div>
+            <p>Хот-сит за одним столом: передавайте управление тому, чей боец защищается или ходит следующим.</p>
+          </div>
+          <div id="scenarioCards" class="scenario-cards"></div>
+        </section>
+      </main>
+      <footer class="landing-footer">
+        <span>Неофициальный фанатский инструмент. Не связан с The Design Mechanism.</span>
+        <span>Mythras © The Design Mechanism · Правила — по предоставленному файлу</span>
+      </footer>
+    </section>
+
+    <!-- ═══════════════ ИГРА ═══════════════ -->
+    <section id="game" class="game is-hidden" aria-label="Поле боя">
+      <header class="topbar">
+        <div class="topbar-left">
+          <button class="topbar-brand" type="button" data-action="open-game-menu" title="Меню боя">
+            <span class="brand-mark brand-mark--small"><svg class="icon"><use href="#i-helmet"></use></svg></span>
+            <span class="topbar-brand-text"><strong>КЛИНКИ МИФРАСА</strong><small>поле боя</small></span>
+          </button>
+          <span class="topbar-sep"></span>
+          <div class="topbar-scene">
+            <svg class="icon"><use href="#i-flag"></use></svg>
+            <div><strong id="gameTitle">—</strong><span id="gameSubtitle">—</span></div>
+          </div>
+        </div>
+        <div class="topbar-right">
+          <button class="icon-btn" id="undoBtn" type="button" data-action="undo" title="Отменить последнее действие"><svg class="icon"><use href="#i-undo"></use></svg><span>Отменить</span></button>
+          <button class="icon-btn" type="button" data-action="open-reference" title="Памятка и специальные эффекты"><svg class="icon"><use href="#i-book"></use></svg><span>Памятка</span></button>
+          <button class="icon-btn" type="button" data-action="open-game-menu" title="Меню боя"><svg class="icon"><use href="#i-menu"></use></svg><span>Меню</span></button>
+        </div>
+      </header>
+
+      <aside class="sidebar sidebar-left" aria-label="Бойцы и инициатива">
+        <div class="sidebar-head">
+          <div><span class="section-kicker">Трекер боя</span><h2>Бойцы</h2></div>
+          <span class="round-chip" id="rosterRound">Р1 · Ц1</span>
+        </div>
+        <div class="roster-legend"><span>Инициатива</span><span>ОД · состояние</span></div>
+        <div id="rosterList" class="roster-list"></div>
+        <div class="sidebar-foot">
+          <div class="side-key"><span class="key-dot key-dot--blue"></span>Знамя Зари<span class="key-dot key-dot--red"></span>Багровый Рок</div>
+          <p>Каждый боец управляется назначенным игроком или Мастером. Нажмите на бойца, чтобы открыть его лист.</p>
+        </div>
+      </aside>
+
+      <main class="stage">
+        <div id="turnbar" class="turnbar"></div>
+        <div id="boardWrap" class="board-wrap">
+          <div id="board" class="board-frame">
+            <img id="mapArt" class="map-art" alt="" draggable="false">
+            <div class="map-vignette" aria-hidden="true"></div>
+            <div id="boardMarks" class="board-marks"></div>
+            <div id="fxLayer" class="fx-layer"></div>
+            <div id="moveLayer" class="move-layer"></div>
+            <div id="tokenLayer" class="token-layer"></div>
+            <div class="board-caption" id="boardCaption"></div>
+            <div class="board-banner is-hidden" id="boardBanner"></div>
+            <button class="board-cancel is-hidden" id="boardCancel" type="button"><svg class="icon"><use href="#i-x"></use></svg>Отмена <kbd>Esc</kbd></button>
+            <div class="board-scale"><span>Свободное поле · 1 единица = 1 метр</span><span id="boardMapName"></span></div>
+          </div>
+        </div>
+        <section class="event-dock" aria-label="Хроника боя">
+          <div class="dock-head">
+            <div><span class="section-kicker">Живая лента</span><h2>Хроника боя</h2></div>
+            <button class="link-btn" type="button" data-action="open-journal">Весь журнал <svg class="icon"><use href="#i-arrow-right"></use></svg></button>
+          </div>
+          <div id="eventFeed" class="event-feed"></div>
+        </section>
+      </main>
+
+      <aside class="sidebar sidebar-right" id="inspector" aria-label="Лист бойца"></aside>
+    </section>
+  </div>
+
+  <div id="modalRoot" class="modal-root"></div>
+  <div id="toastRoot" class="toast-root" aria-live="polite"></div>
+  <noscript><div class="noscript">Для игры нужен браузер с включённым JavaScript.</div></noscript>
+  <script type="module" src="src/main.js"></script>
+</body>
+</html>
