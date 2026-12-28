@@ -70,6 +70,8 @@ const ui = {
   lastActiveId: null,
   mode: 'idle', // idle | target | move
   moveGhost: null,
+  moveAnim: false,
+  hoverWeapon: null,
   undoStack: [],
   modal: null,
   moreOpen: false,
@@ -159,7 +161,7 @@ function switchScreen(name) {
 }
 
 function isFlowLocked() {
-  return Boolean((ui.modal && !ui.modal.closable) || (battle && battle.state.pendingExchange));
+  return Boolean((ui.modal && !ui.modal.closable) || (battle && battle.state.pendingExchange) || ui.moveAnim);
 }
 
 function updateUndoBtn() {
@@ -194,6 +196,7 @@ function fitBoard() {
 function clearBoardMode() {
   ui.mode = 'idle';
   ui.moveGhost = null;
+  ui.hoverWeapon = null;
 }
 
 function closeMore() {
@@ -331,6 +334,7 @@ function renderInspector() {
 
 function renderAll() {
   if (!battle) return;
+  ui.hoverWeapon = null;
   const s = battle.state;
   const active = s.activeActor;
   if (active && active !== ui.lastActiveId) {
@@ -458,6 +462,7 @@ function simpleAction(action, fn) {
 // ─────────────────────────── Меню хода и действия ───────────────────────────
 function handleTurnAction(action) {
   if (!battle) return;
+  if (ui.moveAnim) return;
   if (action === 'victory') { openVictoryModal(); return; }
   if (action === 'more') {
     ui.moreOpen = !ui.moreOpen;
@@ -702,7 +707,7 @@ function handleTurnAction(action) {
 
 // ─────────────────────────── Выбор цели на поле ───────────────────────────
 function onTokenClick(uid) {
-  if (!battle) return;
+  if (!battle || ui.moveAnim) return;
   const actor = battle.actor(uid);
   if (!actor) return;
   if (ui.mode === 'target') {
@@ -762,15 +767,40 @@ function updateMoveGhost(e) {
 }
 
 function onBoardMoveClick(x, y) {
-  if (ui.mode !== 'move') return;
+  if (ui.mode !== 'move' || ui.moveAnim) return;
   const before = battle.exportState();
   try {
-    battle.moveActiveTo(x, y);
+    const actor = battle.getActive();
+    const res = battle.moveActiveTo(x, y);
     pushUndoSnapshot(before);
     clearBoardMode();
     playSfx('tick');
-    renderAll();
-    saveNow();
+    const tokenEl = actor ? document.querySelector(`.token[data-token-uid="${actor.uid}"]`) : null;
+    const path = Array.isArray(res.path) ? res.path : [];
+    const reduce = typeof window.matchMedia === 'function' && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    if (!reduce && tokenEl && path.length > 1 && typeof tokenEl.animate === 'function') {
+      const map = battle.map;
+      const frames = path.map((p) => ({ left: `${(p.x / map.cols) * 100}%`, top: `${(p.y / map.rows) * 100}%` }));
+      const duration = Math.min(520, Math.max(180, res.distance * 55));
+      ui.moveAnim = true;
+      updateUndoBtn();
+      els.moveLayer.innerHTML = '';
+      const anim = tokenEl.animate(frames, { duration, easing: 'cubic-bezier(0.2, 0.7, 0.3, 1)', fill: 'forwards' });
+      let done = false;
+      const finish = () => {
+        if (done) return;
+        done = true;
+        ui.moveAnim = false;
+        renderAll();
+        saveNow();
+      };
+      anim.onfinish = finish;
+      anim.oncancel = finish;
+      window.setTimeout(() => { if (!done && (anim.playState === 'finished' || anim.playState === 'idle')) finish(); }, duration + 140);
+    } else {
+      renderAll();
+      saveNow();
+    }
   } catch (err) {
     toast(err.message, 'danger');
     ui.moveGhost = null;
@@ -2776,6 +2806,26 @@ function bindEvents() {
     if (!btn) return;
     handleInspectorAction(btn.dataset.inspAction);
   });
+  const setHoverWeapon = (actorId, weaponUid) => {
+    if (!battle) return;
+    const prev = ui.hoverWeapon;
+    if (!actorId && !prev) return;
+    if (prev && prev.actorId === actorId && prev.weaponUid === weaponUid) return;
+    ui.hoverWeapon = actorId ? { actorId, weaponUid } : null;
+    renderFieldOverlay();
+  };
+  els.inspector.addEventListener('pointerover', (e) => {
+    const card = e.target.closest?.('.weapon-card--ranged[data-weapon-uid]');
+    if (!card) return;
+    if (card.dataset.weaponActor && card.dataset.weaponUid) setHoverWeapon(card.dataset.weaponActor, card.dataset.weaponUid);
+  });
+  els.inspector.addEventListener('pointerout', (e) => {
+    const card = e.target.closest?.('.weapon-card[data-weapon-uid]');
+    if (!card) return;
+    if (e.relatedTarget && card.contains(e.relatedTarget)) return;
+    if (ui.hoverWeapon && ui.hoverWeapon.actorId === card.dataset.weaponActor && ui.hoverWeapon.weaponUid === card.dataset.weaponUid) setHoverWeapon(null, null);
+  });
+  els.inspector.addEventListener('pointerleave', () => setHoverWeapon(null, null));
 
   // Верхняя кнопка отмены
   els.undoBtn.addEventListener('click', undo);

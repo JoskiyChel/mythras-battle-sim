@@ -7,7 +7,9 @@ const n = (v) => Number(Number(v).toFixed(3));
 export function obstacleShapeSvg(o, { className = 'field-obstacle', extra = '' } = {}) {
   const kind = obstacleKind(o);
   if (kind === 'rect') {
-    return `<rect class="${className}" data-shape="rect" x="${n(o.x - (o.w || 0) / 2)}" y="${n(o.y - (o.h || 0) / 2)}" width="${n(o.w)}" height="${n(o.h)}" rx="0.08"${extra}></rect>`;
+    const angle = Number(o.angle) || 0;
+    const rot = angle ? ` transform="rotate(${n(angle)} ${n(o.x)} ${n(o.y)})"` : '';
+    return `<rect class="${className}" data-shape="rect" x="${n(o.x - (o.w || 0) / 2)}" y="${n(o.y - (o.h || 0) / 2)}" width="${n(o.w)}" height="${n(o.h)}" rx="0.08"${rot}${extra}></rect>`;
   }
   if (kind === 'polygon') {
     const pts = polygonPoints(o).map((p) => `${n(p.x)},${n(p.y)}`).join(' ');
@@ -18,7 +20,11 @@ export function obstacleShapeSvg(o, { className = 'field-obstacle', extra = '' }
 
 export function obstacleBounds(o) {
   const kind = obstacleKind(o);
-  if (kind === 'rect') return { minX: o.x - (o.w || 0) / 2, minY: o.y - (o.h || 0) / 2, maxX: o.x + (o.w || 0) / 2, maxY: o.y + (o.h || 0) / 2 };
+  if (kind === 'rect') {
+    if (!(Number(o.angle) || 0)) return { minX: o.x - (o.w || 0) / 2, minY: o.y - (o.h || 0) / 2, maxX: o.x + (o.w || 0) / 2, maxY: o.y + (o.h || 0) / 2 };
+    const c = rectCorners(o);
+    return { minX: Math.min(...c.map((p) => p.x)), minY: Math.min(...c.map((p) => p.y)), maxX: Math.max(...c.map((p) => p.x)), maxY: Math.max(...c.map((p) => p.y)) };
+  }
   if (kind === 'polygon') {
     const pts = polygonPoints(o);
     const xs = pts.map((p) => p.x), ys = pts.map((p) => p.y);

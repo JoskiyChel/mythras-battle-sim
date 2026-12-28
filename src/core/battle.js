@@ -5039,10 +5039,11 @@ export class Battle {
   }
 
   /** Зона обстрела/видимости бойца: круг максимальной дальности его метательного/стрелкового оружия с вырезами за укрытиями. */
-  fireZone(actorId) {
+  fireZone(actorId, weaponUid = null) {
     const actor = this.actor(actorId);
     if (!actor || isOut(actor)) return null;
-    const weapons = actor.weapons.filter((w) => (w.kind === 'ranged' || w.ranged || (w.properties || []).includes('thrown')) && !this.weaponUnavailable(actor, w));
+    const weapons = actor.weapons.filter((w) => (w.kind === 'ranged' || w.ranged || (w.properties || []).includes('thrown'))
+      && !this.weaponUnavailable(actor, w) && (!weaponUid || w.uid === weaponUid));
     const ranges = weapons.map((w) => Number(w.ranged?.range?.[2] ?? w.thrownRange?.[2])).filter((v) => Number.isFinite(v) && v > 0);
     if (!ranges.length) return null;
     const range = Math.max(...ranges);

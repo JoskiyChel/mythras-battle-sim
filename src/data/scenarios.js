@@ -1,3 +1,5 @@
+import { rectCorners } from '../core/geometry.js';
+
 export const CONTROLLERS = Object.freeze([
   { id: 'p1', name: 'Игрок 1', short: 'И1', color: '#d7a65a' },
   { id: 'p2', name: 'Игрок 2', short: 'И2', color: '#d18a56' },
@@ -108,9 +110,13 @@ export function normalizeCustomMap(input, { keepId = true } = {}) {
     if (o?.kind === 'rect') {
       const x = Number(o.x), y = Number(o.y), w = Number(o.w), h = Number(o.h);
       if (![x, y, w, h].every(Number.isFinite)) throw new Error(`Препятствие №${i + 1}: координаты, ширина и высота должны быть числами.`);
+      const angleRaw = o.angle === undefined ? 0 : Number(o.angle);
+      if (!Number.isFinite(angleRaw)) throw new Error(`Препятствие №${i + 1}: угол поворота должен быть числом.`);
+      const angle = ((angleRaw % 360) + 360) % 360;
       if (w < 0.3 || h < 0.3) throw new Error(`Препятствие №${i + 1}: стороны прямоугольника должны быть не меньше 0,3 м.`);
-      if (x - w / 2 < -0.01 || x + w / 2 > cols + 0.01 || y - h / 2 < -0.01 || y + h / 2 > rows + 0.01) throw new Error(`Препятствие №${i + 1}: прямоугольник должен целиком лежать внутри карты ${cols}×${rows} м.`);
-      return { kind: 'rect', x: r2(x), y: r2(y), w: r2(w), h: r2(h), cover };
+      const corners = rectCorners({ x, y, w, h, angle });
+      if (corners.some((c) => c.x < -0.01 || c.x > cols + 0.01 || c.y < -0.01 || c.y > rows + 0.01)) throw new Error(`Препятствие №${i + 1}: прямоугольник должен целиком лежать внутри карты ${cols}×${rows} м.`);
+      return { kind: 'rect', x: r2(x), y: r2(y), w: r2(w), h: r2(h), angle: r2(angle), cover };
     }
     if (o?.kind === 'polygon') {
       const rawPts = Array.isArray(o.points) ? o.points : [];

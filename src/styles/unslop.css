@@ -478,6 +478,9 @@ body:has(.modal-root.is-open) .toast-root { top: 14px; bottom: auto; }
 
 /* Зона обстрела/видимости и бейдж укрытия цели в режиме выбора цели */
 .field-fire-zone { fill: rgba(196, 78, 66, 0.085); stroke: rgba(224, 116, 99, 0.82); stroke-width: 0.045; stroke-dasharray: 0.2 0.12; pointer-events: none; }
+.field-fire-zone.is-hover { fill: rgba(196, 78, 66, 0.16); stroke: #f08b77; stroke-width: 0.055; }
+.weapon-card[data-weapon-uid] { cursor: default; }
+.weapon-card--ranged:hover { border-color: rgba(226, 193, 141, 0.42); }
 .token-cover {
   position: absolute; left: 50%; bottom: calc(100% + 5px); transform: translateX(-50%);
   display: inline-flex; align-items: center; gap: 3px; white-space: nowrap;

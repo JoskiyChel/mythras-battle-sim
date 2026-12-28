@@ -5,7 +5,7 @@ import {
 } from '../data/scenarios.js';
 import { icon, esc } from './icons.js';
 import { obstacleShapeSvg, obstacleKind, obstacleBounds, shapeCenter } from './shapes.js';
-import { distancePointToObstacle } from '../core/geometry.js';
+import { distancePointToObstacle, pointSegmentProjection, rectCorners } from '../core/geometry.js';
 
 const BG_OPTIONS = BUILTIN_MAP_BACKGROUNDS.map((m) => [m.image, m.name]);
 const COLS_RANGE = [8, 24];
@@ -131,12 +131,16 @@ export function createMapEditor(api) {
             <button class="btn btn-sm btn-outline" type="button" data-map-tool="rect" title="Потяните, чтобы нарисовать прямоугольник">${icon('grid')} Прямоугольник</button>
             <button class="btn btn-sm btn-outline" type="button" data-map-tool="lasso" title="Зажмите кнопку мыши и обведите область: контур замкнётся автоматически">${icon('sparkle')} Лассо</button>
           </div>
-          <label class="field map-tool-cover"><span class="field-label">Укрытие новых</span><select class="select" id="mapNewCover"><option value="none">Без укрытия</option><option value="half" selected>Частичное</option><option value="full">Полное</option></select></label>
+          <div class="map-tool-options">
+            <label class="field map-tool-snap"><span class="field-label">Привязка</span><select class="select" id="mapSnap"><option value="0" selected>Без привязки</option><option value="0.25">0,25 м</option><option value="0.5">0,5 м</option><option value="1">1 м</option></select></label>
+            <label class="field map-tool-cover"><span class="field-label">Укрытие новых</span><select class="select" id="mapNewCover"><option value="none">Без укрытия</option><option value="half" selected>Частичное</option><option value="full">Полное</option></select></label>
+            <div class="map-tool-buttons"><button class="btn btn-sm btn-outline" type="button" id="mapUndo" title="Отменить (Ctrl+Z)">${icon('undo')} Отменить</button><button class="btn btn-sm btn-outline" type="button" id="mapRedo" title="Повторить (Ctrl+Y)">${icon('undo')} Повторить</button></div>
+          </div>
         </div>
         <div class="map-editor-main">
           <div class="map-editor-stage">
-            <div class="map-canvas-box" id="mapCanvasBox"><svg id="mapCanvas" class="map-canvas" xmlns="http://www.w3.org/2000/svg" preserveAspectRatio="none"></svg></div>
-            <div class="map-editor-hint">${icon('info')} <span><b>Выделить:</b> клик по препятствию выбирает его (Shift/Ctrl — добавить к выделению), перетаскивание двигает выбранные; клик по пустому месту создаёт круг радиусом 1 м, протяжка по пустому — рамка выделения. <b>Круг</b>, <b>Прямоугольник</b> и <b>Лассо</b> создают фигуру протяжкой. Препятствия блокируют движение; укрытие half/full создаёт тень для стрельбы.</span></div>
+            <div class="map-canvas-box" id="mapCanvasBox"><svg id="mapCanvas" class="map-canvas" tabindex="0" xmlns="http://www.w3.org/2000/svg" preserveAspectRatio="none"></svg></div>
+            <div class="map-editor-hint">${icon('info')} <span><b>Выделить:</b> клик по препятствию выбирает его (Shift/Ctrl — добавить к выделению), перетаскивание двигает выбранные; клик по пустому месту создаёт круг радиусом 1 м, протяжка по пустому — рамка выделения. <b>Круг</b>, <b>Прямоугольник</b> и <b>Лассо</b> создают фигуру протяжкой. У выбранного прямоугольника есть ручка поворота, у многоугольника — вершины для перетаскивания (Shift+клик удаляет вершину, двойной клик по грани добавляет). Горячие клавиши: V/C/R/L — инструменты, Delete — удалить, Ctrl+D — дублировать, Ctrl+Z/Y — отмена/повтор, Ctrl+A — выделить все. Препятствия блокируют движение; укрытие half/full создаёт тень для стрельбы.</span></div>
           </div>
           <aside class="map-editor-side">
             <div id="mapSide"></div>
@@ -164,8 +168,10 @@ export function createMapEditor(api) {
     set('#mapRows', st.draft.rows);
     set('#mapLabels', (st.draft.terrainLabels || []).join(', '));
     set('#mapNewCover', st.newCover);
+    set('#mapSnap', String(st.snap || 0));
     root.querySelectorAll('[data-map-tool]').forEach((b) => b.classList.toggle('is-active', b.dataset.mapTool === st.tool));
     root.querySelector('#mapCanvasBox')?.classList.toggle('is-select-tool', st.tool === 'select');
+    updateHistoryButtons(root);
   }
 
   function renderBgRow(root) {
@@ -185,6 +191,96 @@ export function createMapEditor(api) {
   const toggleSelected = (i) => {
     if (st.selected.has(i)) st.selected.delete(i); else st.selected.add(i);
   };
+  const snapPoint = (p) => {
+    const step = Number(st.snap) || 0;
+    if (!step) return p;
+    return {
+      x: round2(clamp(Math.round(p.x / step) * step, 0, st.draft.cols)),
+      y: round2(clamp(Math.round(p.y / step) * step, 0, st.draft.rows)),
+    };
+  };
+  const historySnapshot = () => ({ obstacles: structuredClone(st.draft.obstacles), selected: selectedIndices() });
+  function updateHistoryButtons(root = els.modalRoot) {
+    if (!root) return;
+    const undo = root.querySelector('#mapUndo');
+    const redo = root.querySelector('#mapRedo');
+    if (undo) undo.disabled = st.undoStack.length === 0;
+    if (redo) redo.disabled = st.redoStack.length === 0;
+  }
+  function pushHistory() {
+    st.undoStack.push(historySnapshot());
+    if (st.undoStack.length > 50) st.undoStack.shift();
+    st.redoStack = [];
+    updateHistoryButtons();
+  }
+  function applyHistorySnapshot(snap) {
+    const root = els.modalRoot;
+    st.draft.obstacles = structuredClone(snap.obstacles);
+    st.selected = new Set((snap.selected || []).filter((i) => i >= 0 && i < st.draft.obstacles.length));
+    st.preview = null;
+    st.marquee = null;
+    st.drag = null;
+    st.pending = null;
+    renderCanvas(root);
+    renderSide(root);
+    updateHistoryButtons(root);
+  }
+  function undoAction() {
+    if (!st?.undoStack?.length) return;
+    st.redoStack.push(historySnapshot());
+    applyHistorySnapshot(st.undoStack.pop());
+  }
+  function redoAction() {
+    if (!st?.redoStack?.length) return;
+    st.undoStack.push(historySnapshot());
+    applyHistorySnapshot(st.redoStack.pop());
+  }
+  function setTool(tool) {
+    if (!['select', 'circle', 'rect', 'lasso'].includes(tool)) return;
+    st.tool = tool;
+    st.preview = null;
+    st.marquee = null;
+    syncToolbar(els.modalRoot);
+    renderCanvas(els.modalRoot);
+  }
+  function deleteSelected() {
+    const indices = selectedIndices();
+    if (!indices.length) return;
+    pushHistory();
+    for (let k = indices.length - 1; k >= 0; k--) st.draft.obstacles.splice(indices[k], 1);
+    st.selected = new Set();
+    renderCanvas(els.modalRoot);
+    renderSide(els.modalRoot);
+    updateHistoryButtons();
+  }
+  function duplicateSelected() {
+    const indices = selectedIndices();
+    if (!indices.length) return;
+    const free = MAX_OBSTACLES - st.draft.obstacles.length;
+    if (free <= 0) { notify(`На карте уже ${MAX_OBSTACLES} препятствий — дублировать больше некуда.`, 'danger'); return; }
+    const todo = indices.slice(0, free);
+    pushHistory();
+    const added = [];
+    for (const idx of todo) {
+      const src = st.draft.obstacles[idx];
+      if (!src) continue;
+      const copy = cloneObstacle(src);
+      if (obstacleKind(copy) === 'polygon') {
+        for (const p of copy.points) { p.x = round2(p.x + 0.6); p.y = round2(p.y + 0.6); }
+      } else {
+        copy.x = round2(copy.x + 0.6);
+        copy.y = round2(copy.y + 0.6);
+      }
+      clampObstacleToMap(copy, st.draft.cols, st.draft.rows);
+      st.draft.obstacles.push(copy);
+      added.push(st.draft.obstacles.length - 1);
+    }
+    st.selected = new Set(added);
+    renderCanvas(els.modalRoot);
+    renderSide(els.modalRoot);
+    updateHistoryButtons();
+    notify(`Дублировано препятствий: ${added.length}${todo.length < indices.length ? ` (лимит ${MAX_OBSTACLES})` : ''}.`, 'info', 'copy', 2200);
+  }
 
   function renderCanvas(root) {
     const svg = root.querySelector('#mapCanvas');
@@ -197,9 +293,22 @@ export function createMapEditor(api) {
     const obs = obstacles.map((o, i) => {
       const sel = st.selected.has(i);
       const c = shapeCenter(o);
+      const kind = obstacleKind(o);
+      let handles = '';
+      if (sel && st.tool === 'select' && st.selected.size === 1 && kind === 'polygon') {
+        handles = o.points.map((p, j) => `<circle class="me-vertex-handle" data-vertex="${j}" cx="${p.x}" cy="${p.y}" r="0.11"></circle>`).join('');
+      } else if (sel && st.tool === 'select' && st.selected.size === 1 && kind === 'rect') {
+        const a = (Number(o.angle) || 0) * Math.PI / 180;
+        const cs = Math.cos(a), sn = Math.sin(a);
+        const topX = o.x + (o.h / 2) * sn, topY = o.y - (o.h / 2) * cs;
+        const hx = o.x + (o.h / 2 + 0.32) * sn, hy = o.y - (o.h / 2 + 0.32) * cs;
+        handles = `<line class="me-rotate-line" x1="${round2(topX)}" y1="${round2(topY)}" x2="${round2(hx)}" y2="${round2(hy)}"></line><circle class="me-rotate-handle" cx="${round2(hx)}" cy="${round2(hy)}" r="0.12"></circle>`;
+      } else if (sel && st.tool === 'select') {
+        handles = `<circle class="me-obstacle-handle" cx="${round2(c.x)}" cy="${round2(c.y)}" r="0.14"></circle>`;
+      }
       return `<g class="me-obstacle me-cover-${o.cover || 'half'}${sel ? ' is-selected' : ''}" data-obstacle="${i}">
         ${obstacleShapeSvg(o, { className: 'me-obstacle-body' })}
-        ${sel ? `<circle class="me-obstacle-handle" cx="${round2(c.x)}" cy="${round2(c.y)}" r="0.14"></circle>` : ''}
+        ${handles}
       </g>`;
     }).join('');
     let preview = '';
@@ -254,9 +363,10 @@ export function createMapEditor(api) {
           <label class="field"><span class="field-label">Y, м</span><input class="input" type="number" data-ob="y" min="0" max="${rows}" step="0.1" value="${o.y}"></label>
           <label class="field"><span class="field-label">Ширина, м</span><input class="input" type="number" data-ob="w" min="0.3" max="${cols}" step="0.1" value="${o.w}"></label>
           <label class="field"><span class="field-label">Высота, м</span><input class="input" type="number" data-ob="h" min="0.3" max="${rows}" step="0.1" value="${o.h}"></label>
+          <label class="field"><span class="field-label">Угол, °</span><input class="input" type="number" data-ob="angle" min="-360" max="360" step="1" value="${Number(o.angle) || 0}"></label>
         </div>`;
       } else {
-        controls = `<div class="map-empty-hint" style="margin-top:0">${icon('info')}<span>Многоугольник: вершин ${o.points.length}. Перетаскивайте его на поле целиком; форму можно перерисовать инструментом «Лассо».</span></div>`;
+        controls = `<div class="map-empty-hint" style="margin-top:0">${icon('info')}<span>Многоугольник: вершин ${o.points.length}. Белые точки на холсте — вершины: перетаскивайте их мышью; Shift+клик по вершине удаляет её (минимум 3), двойной клик по грани добавляет новую. Сам многоугольник можно двигать целиком.</span></div>`;
       }
     } else if (selected.length > 1) {
       controls = `<div class="map-empty-hint" style="margin-top:0">${icon('check')}<span>Выбрано препятствий: ${selected.length}. Можно сменить укрытие для всех сразу или удалить их одной кнопкой.</span></div>`;
@@ -265,6 +375,7 @@ export function createMapEditor(api) {
     }
     const actions = selected.length ? `
       <div class="map-editor-buttons">
+        <button class="btn btn-sm btn-outline" type="button" id="mapDuplicate">${icon('copy')} ${selected.length > 1 ? `Дублировать (${selected.length})` : 'Дублировать'}</button>
         <button class="btn btn-sm btn-outline" type="button" id="mapDelObstacle">${icon('x')} ${selected.length > 1 ? `Удалить выбранные (${selected.length})` : 'Удалить препятствие'}</button>
       </div>` : '';
     return `<div class="map-side-head"><strong>${icon('grid')} Препятствия</strong><span class="chip chip--sm">${obstacles.length} / ${MAX_OBSTACLES}</span></div>
@@ -274,7 +385,7 @@ export function createMapEditor(api) {
         <button class="btn btn-sm btn-outline" type="button" id="mapClearSelection" ${selected.length ? '' : 'disabled'}>${icon('x')} Снять выделение</button>
       </div>
       ${controls}${coverSelect}${actions}
-      <div class="map-editor-hint">${icon('info')} Круг — радиус от 0,3 до 4 м. Прямоугольники и многоугольники задаются протяжкой и хранятся в метрах. Препятствия с укрытием half/full перекрывают линию обстрела (тень на зоне стрельбы).</div>`;
+      <div class="map-editor-hint">${icon('info')} Круг — радиус от 0,3 до 4 м. Прямоугольники (с поворотом) и многоугольники задаются протяжкой и хранятся в метрах. Препятствия с укрытием half/full перекрывают линию обстрела (тень на зоне стрельбы).</div>`;
   }
 
   function renderSide(root) {
@@ -286,7 +397,7 @@ export function createMapEditor(api) {
     const idx = primaryIndex();
     const o = idx !== null ? st.draft.obstacles[idx] : null;
     if (!o || st.selected.size !== 1) return;
-    ['x', 'y', 'r', 'w', 'h'].forEach((k) => {
+    ['x', 'y', 'r', 'w', 'h', 'angle'].forEach((k) => {
       if (o[k] === undefined) return;
       const el = root.querySelector(`[data-ob="${k}"]`);
       if (el && document.activeElement !== el) el.value = o[k];
@@ -342,9 +453,14 @@ export function createMapEditor(api) {
       notify(`На карте уже ${MAX_OBSTACLES} препятствий — это максимум.`, 'danger');
       return false;
     }
+    pushHistory();
     o.cover = st.newCover;
     st.draft.obstacles.push(o);
     selectOnly(st.draft.obstacles.length - 1);
+    if (st.tool !== 'select') {
+      st.tool = 'select';
+      syncToolbar(els.modalRoot);
+    }
     return true;
   }
 
@@ -390,13 +506,12 @@ export function createMapEditor(api) {
       st.draft.terrainLabels = e.target.value.split(',').map((s) => s.trim()).filter(Boolean);
     });
     on('#mapNewCover', 'change', (e) => { st.newCover = ['none', 'half', 'full'].includes(e.target.value) ? e.target.value : 'half'; });
+    on('#mapSnap', 'change', (e) => { st.snap = [0, 0.25, 0.5, 1].includes(Number(e.target.value)) ? Number(e.target.value) : 0; });
+    on('#mapUndo', 'click', () => undoAction());
+    on('#mapRedo', 'click', () => redoAction());
     root.querySelectorAll('[data-map-tool]').forEach((btn) => {
       btn.addEventListener('click', () => {
-        st.tool = btn.dataset.mapTool;
-        st.preview = null;
-        st.marquee = null;
-        syncToolbar(root);
-        renderCanvas(root);
+        setTool(btn.dataset.mapTool);
       });
     });
     const sizeHandler = (key, range) => (e) => {
@@ -465,8 +580,45 @@ export function createMapEditor(api) {
     svg?.addEventListener('pointerdown', (e) => {
       if (e.button !== undefined && e.button !== 0) return;
       const p = mapPointFromEvent(root, e);
+      try { svg.focus({ preventScroll: true }); } catch { /* noop */ }
       st.ghost = null;
       if (st.tool === 'select') {
+        const vh = e.target?.closest?.('.me-vertex-handle');
+        if (vh && st.selected.size === 1) {
+          const idx = primaryIndex();
+          const o = st.draft.obstacles[idx];
+          const vi = Number(vh.dataset.vertex);
+          if (o && obstacleKind(o) === 'polygon' && Number.isInteger(vi)) {
+            if (e.shiftKey || e.ctrlKey || e.metaKey) {
+              if (o.points.length > 3 && polygonArea(o.points) >= 0.02) {
+                pushHistory();
+                o.points.splice(vi, 1);
+                renderCanvas(root);
+                renderSide(root);
+              }
+            } else {
+              st.drag = { mode: 'vertex', index: idx, vertex: vi, historyPushed: false };
+              try { svg.setPointerCapture(e.pointerId); } catch { /* noop */ }
+            }
+            e.preventDefault();
+            return;
+          }
+        }
+        const rh = e.target?.closest?.('.me-rotate-handle');
+        if (rh && st.selected.size === 1) {
+          const idx = primaryIndex();
+          const o = st.draft.obstacles[idx];
+          if (o && obstacleKind(o) === 'rect') {
+            st.drag = {
+              mode: 'rotate', index: idx, historyPushed: false,
+              startPointerAngle: Math.atan2(p.y - o.y, p.x - o.x), startAngle: Number(o.angle) || 0,
+            };
+            try { svg.setPointerCapture(e.pointerId); } catch { /* noop */ }
+            renderCanvas(root);
+            e.preventDefault();
+            return;
+          }
+        }
         const hit = hitIndex(root, p);
         const additive = e.shiftKey || e.ctrlKey || e.metaKey;
         if (hit >= 0) {
@@ -483,30 +635,35 @@ export function createMapEditor(api) {
             return { index, bounds: obstacleBounds(o) };
           });
           st.drag = {
-            mode: 'move', start: p, items,
+            mode: 'move', start: snapPoint(p), items, historyPushed: false,
             orig: new Map(selectedIndices().map((index) => { const o = st.draft.obstacles[index]; return [index, cloneObstacle(o)]; })),
           };
           renderCanvas(root);
           renderSide(root);
         } else if (additive) {
-          st.marquee = { x0: p.x, y0: p.y, x1: p.x, y1: p.y, additive: true };
+          const ps = snapPoint(p);
+          st.marquee = { x0: ps.x, y0: ps.y, x1: ps.x, y1: ps.y, additive: true };
           st.drag = { mode: 'marquee' };
+          st.marqueeStart = snapPoint(p);
         } else {
-          st.pending = { start: p };
+          st.pending = { start: snapPoint(p) };
         }
         try { svg.setPointerCapture(e.pointerId); } catch { /* noop */ }
         e.preventDefault();
         return;
       }
       if (st.tool === 'circle') {
-        st.preview = { kind: 'circle', x0: p.x, y0: p.y, x1: p.x, y1: p.y, r: 0.3 };
-        st.drag = { mode: 'shape-circle', start: p };
+        const ps = snapPoint(p);
+        st.preview = { kind: 'circle', x0: ps.x, y0: ps.y, x1: ps.x, y1: ps.y, r: 0.3 };
+        st.drag = { mode: 'shape-circle', start: ps };
       } else if (st.tool === 'rect') {
-        st.preview = { kind: 'rect', x0: p.x, y0: p.y, x1: p.x, y1: p.y };
-        st.drag = { mode: 'shape-rect', start: p };
+        const ps = snapPoint(p);
+        st.preview = { kind: 'rect', x0: ps.x, y0: ps.y, x1: ps.x, y1: ps.y };
+        st.drag = { mode: 'shape-rect', start: ps };
       } else if (st.tool === 'lasso') {
-        st.preview = { kind: 'polygon', points: [{ x: round2(p.x), y: round2(p.y) }] };
-        st.drag = { mode: 'shape-lasso', start: p };
+        const ps = snapPoint(p);
+        st.preview = { kind: 'polygon', points: [{ x: round2(ps.x), y: round2(ps.y) }] };
+        st.drag = { mode: 'shape-lasso', start: ps };
       }
       try { svg.setPointerCapture(e.pointerId); } catch { /* noop */ }
       e.preventDefault();
@@ -515,7 +672,8 @@ export function createMapEditor(api) {
 
     svg?.addEventListener('pointermove', (e) => {
       if (!st.pending && !st.drag) return;
-      const p = mapPointFromEvent(root, e);
+      const raw = mapPointFromEvent(root, e);
+      const p = snapPoint(raw);
       if (st.pending && !st.drag) {
         const s = st.pending.start;
         if (Math.hypot(p.x - s.x, p.y - s.y) > 0.12) {
@@ -528,14 +686,46 @@ export function createMapEditor(api) {
       }
       const drag = st.drag;
       if (!drag) return;
+      const ensureHistory = () => {
+        if (!drag.historyPushed && drag.mode !== 'marquee' && drag.mode !== 'shape-circle' && drag.mode !== 'shape-rect' && drag.mode !== 'shape-lasso') {
+          pushHistory();
+          drag.historyPushed = true;
+        }
+      };
       if (drag.mode === 'move') {
+        ensureHistory();
         finishMoveDrag(root, p);
+      } else if (drag.mode === 'vertex') {
+        const o = st.draft.obstacles[drag.index];
+        if (!o || !o.points?.[drag.vertex]) return;
+        const next = { x: round2(p.x), y: round2(p.y) };
+        if (o.points.some((pt, i) => i !== drag.vertex && Math.hypot(pt.x - next.x, pt.y - next.y) < 0.02)) return;
+        const testPts = o.points.map((pt, i) => (i === drag.vertex ? next : pt));
+        if (polygonArea(testPts) < 0.02) return;
+        ensureHistory();
+        o.points[drag.vertex] = next;
+        renderCanvas(root);
+      } else if (drag.mode === 'rotate') {
+        const o = st.draft.obstacles[drag.index];
+        if (!o) return;
+        const cur = Math.atan2(raw.y - o.y, raw.x - o.x);
+        let deg = (drag.startAngle + (cur - drag.startPointerAngle) * 180 / Math.PI) % 360;
+        if (deg < 0) deg += 360;
+        if (st.snap) deg = Math.round(deg / 5) * 5;
+        deg = round2(((deg % 360) + 360) % 360);
+        if (Math.abs(deg - (Number(o.angle) || 0)) < 0.01) return;
+        ensureHistory();
+        o.angle = deg;
+        clampObstacleToMap(o, st.draft.cols, st.draft.rows);
+        renderCanvas(root);
+        updateSideValues(root);
       } else if (drag.mode === 'marquee') {
         if (st.marquee) { st.marquee.x1 = p.x; st.marquee.y1 = p.y; renderCanvas(root); }
       } else if (drag.mode === 'shape-circle') {
         const start = drag.start;
         const dist = Math.hypot(p.x - start.x, p.y - start.y);
-        st.preview = { kind: 'circle', x0: start.x, y0: start.y, x1: p.x, y1: p.y, r: clamp(dist, 0.3, 4) };
+        const rad = st.snap && dist > 0.15 ? Math.round(dist / st.snap) * st.snap : dist;
+        st.preview = { kind: 'circle', x0: start.x, y0: start.y, x1: p.x, y1: p.y, r: clamp(rad, 0.3, 4) };
         renderCanvas(root);
       } else if (drag.mode === 'shape-rect') {
         st.preview = { kind: 'rect', x0: drag.start.x, y0: drag.start.y, x1: p.x, y1: p.y };
@@ -571,7 +761,8 @@ export function createMapEditor(api) {
       if (!drag) return;
       if (drag.mode === 'shape-circle') {
         const dist = Math.hypot(p.x - drag.start.x, p.y - drag.start.y);
-        const r = dist < 0.15 ? 1 : round2(clamp(dist, 0.3, 4));
+        const snappedDist = st.snap && dist > 0.15 ? Math.round(dist / st.snap) * st.snap : dist;
+        const r = dist < 0.15 ? 1 : round2(clamp(snappedDist, 0.3, 4));
         if (addObstacle({ x: round2(drag.start.x), y: round2(drag.start.y), r })) notify(`Круг радиусом ${r} м добавлен.`, 'info', 'target', 1800);
       } else if (drag.mode === 'shape-rect') {
         if (!preview) return;
@@ -589,7 +780,7 @@ export function createMapEditor(api) {
 
     const endPointer = (e, cancelled = false) => {
       if (!st.pending && !st.drag) return;
-      const p = mapPointFromEvent(root, e);
+      const p = snapPoint(mapPointFromEvent(root, e));
       const wasPending = st.pending;
       const drag = st.drag;
       st.pending = null;
@@ -614,6 +805,10 @@ export function createMapEditor(api) {
     svg?.addEventListener('pointercancel', (e) => endPointer(e, true));
 
     const side = root.querySelector('#mapSide');
+    side?.addEventListener('focusin', (e) => {
+      const key = e.target?.dataset?.ob;
+      if (key && key !== 'cover') pushHistory();
+    });
     side?.addEventListener('input', (e) => {
       const key = e.target?.dataset?.ob;
       if (!key || key === 'cover') return;
@@ -628,21 +823,25 @@ export function createMapEditor(api) {
       else if (key === 'r' && kind === 'circle') o.r = round2(clamp(v, 0.3, 4));
       else if (key === 'w' && kind === 'rect') o.w = round2(clamp(v, 0.3, st.draft.cols));
       else if (key === 'h' && kind === 'rect') o.h = round2(clamp(v, 0.3, st.draft.rows));
+      else if (key === 'angle' && kind === 'rect') o.angle = round2(((v % 360) + 360) % 360);
       else return;
       if (kind !== 'circle') clampObstacleToMap(o, st.draft.cols, st.draft.rows);
       renderCanvas(root);
+      updateSideValues(root);
     });
     side?.addEventListener('change', (e) => {
       const key = e.target?.dataset?.ob;
       if (key !== 'cover') return;
       const value = ['none', 'half', 'full'].includes(e.target.value) ? e.target.value : 'half';
       if (!e.target.value) return;
+      pushHistory();
       for (const idx of selectedIndices()) {
         const o = st.draft.obstacles[idx];
         if (o) o.cover = value;
       }
       renderCanvas(root);
       renderSide(root);
+      updateHistoryButtons(root);
     });
     side?.addEventListener('click', (e) => {
       if (e.target.closest('#mapSelectAll')) {
@@ -657,15 +856,53 @@ export function createMapEditor(api) {
         renderSide(root);
         return;
       }
-      if (e.target.closest('#mapDelObstacle')) {
-        const indices = selectedIndices();
-        if (!indices.length) return;
-        for (let k = indices.length - 1; k >= 0; k--) st.draft.obstacles.splice(indices[k], 1);
-        st.selected = new Set();
+      if (e.target.closest('#mapDuplicate')) { duplicateSelected(); return; }
+      if (e.target.closest('#mapDelObstacle')) deleteSelected();
+    });
+
+    svg?.addEventListener('dblclick', (e) => {
+      if (st.tool !== 'select' || st.selected.size !== 1) return;
+      const idx = primaryIndex();
+      const o = st.draft.obstacles[idx];
+      if (!o || obstacleKind(o) !== 'polygon') return;
+      const p = snapPoint(mapPointFromEvent(root, e));
+      let best = null;
+      for (let i = 0; i < o.points.length; i++) {
+        const a = o.points[i], b = o.points[(i + 1) % o.points.length];
+        const proj = pointSegmentProjection(p.x, p.y, a.x, a.y, b.x, b.y);
+        if (proj.dist <= 0.35 && (!best || proj.dist < best.dist)) best = { i, dist: proj.dist, x: round2(proj.x), y: round2(proj.y) };
+      }
+      if (!best || o.points.length >= 64) return;
+      const testPts = [...o.points.slice(0, best.i + 1), { x: best.x, y: best.y }, ...o.points.slice(best.i + 1)];
+      if (polygonArea(testPts) < 0.02) return;
+      pushHistory();
+      o.points = testPts;
+      renderCanvas(root);
+      renderSide(root);
+    });
+
+    const onKeyDown = (e) => {
+      const tag = (e.target?.tagName || '').toLowerCase();
+      if (['input', 'textarea', 'select'].includes(tag) || e.target?.isContentEditable) return;
+      const mod = e.ctrlKey || e.metaKey;
+      const key = String(e.key || '').toLowerCase();
+      if (mod && key === 'z') { e.preventDefault(); if (e.shiftKey) redoAction(); else undoAction(); return; }
+      if (mod && key === 'y') { e.preventDefault(); redoAction(); return; }
+      if (mod && key === 'd') { e.preventDefault(); duplicateSelected(); return; }
+      if (mod && key === 'a') {
+        e.preventDefault();
+        st.selected = new Set(st.draft.obstacles.map((_, i) => i));
         renderCanvas(root);
         renderSide(root);
+        return;
       }
-    });
+      if (key === 'delete' || key === 'backspace') { e.preventDefault(); deleteSelected(); return; }
+      if (!mod && !e.altKey) {
+        const map = { v: 'select', c: 'circle', r: 'rect', l: 'lasso', '1': 'select', '2': 'circle', '3': 'rect', '4': 'lasso' };
+        if (map[key]) { e.preventDefault(); setTool(map[key]); }
+      }
+    };
+    root.addEventListener('keydown', onKeyDown);
 
     const saved = root.querySelector('#mapSavedList');
     saved?.addEventListener('click', (e) => {
@@ -676,6 +913,8 @@ export function createMapEditor(api) {
         st.draft = { id: m.id, name: m.name, subtitle: m.subtitle, image: m.image, cols: m.cols, rows: m.rows, obstacles: m.obstacles.map(cloneObstacle), terrainLabels: [...(m.terrainLabels || [])] };
         st.editingId = m.id;
         st.selected = new Set();
+        st.undoStack = [];
+        st.redoStack = [];
         st.armedDelete = null;
         st.preview = null;
         st.marquee = null;
@@ -724,7 +963,7 @@ export function createMapEditor(api) {
     const draft = existing
       ? { id: existing.id, name: existing.name, subtitle: existing.subtitle, image: existing.image, cols: existing.cols, rows: existing.rows, obstacles: existing.obstacles.map(cloneObstacle), terrainLabels: [...(existing.terrainLabels || [])] }
       : blankDraft();
-    st = { draft, editingId: existing ? existing.id : null, selected: new Set(), drag: null, pending: null, preview: null, marquee: null, tool: 'select', newCover: 'half', armedDelete: null, saved: getCustomMaps(), onClose };
+    st = { draft, editingId: existing ? existing.id : null, selected: new Set(), drag: null, pending: null, preview: null, marquee: null, tool: 'select', newCover: 'half', snap: 0, undoStack: [], redoStack: [], armedDelete: null, saved: getCustomMaps(), onClose };
     modalOpen(layoutShell(), { size: 'xl', kind: 'mapEditor', closable: true, onClose: () => api.onCancel?.() });
     const root = els.modalRoot;
     bind(root);

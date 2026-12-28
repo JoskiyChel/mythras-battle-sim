@@ -57,10 +57,12 @@ export function obstacleKind(o) {
 export function rectCorners(o) {
   const hw = (Number(o.w) || 0) / 2;
   const hh = (Number(o.h) || 0) / 2;
-  return [
-    { x: o.x - hw, y: o.y - hh }, { x: o.x + hw, y: o.y - hh },
-    { x: o.x + hw, y: o.y + hh }, { x: o.x - hw, y: o.y + hh },
-  ];
+  const a = (Number(o.angle) || 0) * Math.PI / 180;
+  const cs = Math.cos(a), sn = Math.sin(a);
+  return [[-hw, -hh], [hw, -hh], [hw, hh], [-hw, hh]].map(([lx, ly]) => ({
+    x: o.x + lx * cs - ly * sn,
+    y: o.y + lx * sn + ly * cs,
+  }));
 }
 
 export function polygonPoints(o) {
@@ -79,7 +81,13 @@ function pointInPolygon(x, y, pts) {
 export function pointInObstacle(x, y, o) {
   const kind = obstacleKind(o);
   if (kind === 'circle') return Math.hypot(x - o.x, y - o.y) < (Number(o.r) || 0) - EPSILON;
-  if (kind === 'rect') return Math.abs(x - o.x) < (Number(o.w) || 0) / 2 - EPSILON && Math.abs(y - o.y) < (Number(o.h) || 0) / 2 - EPSILON;
+  if (kind === 'rect') {
+    const a = (Number(o.angle) || 0) * Math.PI / 180;
+    const cs = Math.cos(a), sn = Math.sin(a);
+    const dx = x - o.x, dy = y - o.y;
+    const lx = dx * cs + dy * sn, ly = -dx * sn + dy * cs;
+    return Math.abs(lx) < (Number(o.w) || 0) / 2 - EPSILON && Math.abs(ly) < (Number(o.h) || 0) / 2 - EPSILON;
+  }
   const pts = polygonPoints(o);
   return pts.length >= 3 && pointInPolygon(x, y, pts);
 }
@@ -89,12 +97,7 @@ export function distancePointToObstacle(x, y, o) {
   const kind = obstacleKind(o);
   if (kind === 'circle') return Math.hypot(x - o.x, y - o.y) - (Number(o.r) || 0);
   if (pointInObstacle(x, y, o)) return 0;
-  if (kind === 'rect') {
-    const dx = Math.max(Math.abs(x - o.x) - (Number(o.w) || 0) / 2, 0);
-    const dy = Math.max(Math.abs(y - o.y) - (Number(o.h) || 0) / 2, 0);
-    return Math.hypot(dx, dy);
-  }
-  const pts = polygonPoints(o);
+  const pts = kind === 'rect' ? rectCorners(o) : polygonPoints(o);
   let best = Infinity;
   for (let i = 0; i < pts.length; i++) {
     const a = pts[i], b = pts[(i + 1) % pts.length];
@@ -144,10 +147,6 @@ export function distanceSegmentToObstacle(x1, y1, x2, y2, o) {
     if (segmentsIntersect(x1, y1, x2, y2, ax, ay, bx, by)) return 0;
     best = Math.min(best, distanceSegmentToSegment(x1, y1, x2, y2, ax, ay, bx, by));
   }
-  if (kind === 'rect') {
-    best = Math.min(best, distancePointToObstacle(x1, y1, o), distancePointToObstacle(x2, y2, o));
-    for (const c of rectCorners(o)) best = Math.min(best, pointSegmentProjection(c.x, c.y, x1, y1, x2, y2).dist);
-  }
   return best;
 }
 
@@ -180,7 +179,7 @@ export function obstaclesFromBlocked(map, cache = null) {
     } else if (kind === 'rect') {
       const x = Number(o?.x), y = Number(o?.y), w = Number(o?.w), h = Number(o?.h);
       if (![x, y, w, h].every(Number.isFinite) || w <= 0 || h <= 0) continue;
-      list.push({ kind: 'rect', x, y, w, h, key: `obstacle-${i}`, cover });
+      list.push({ kind: 'rect', x, y, w, h, angle: Number(o?.angle) || 0, key: `obstacle-${i}`, cover });
     } else {
       const pts = polygonPoints(o).filter((p) => Number.isFinite(p?.x) && Number.isFinite(p?.y)).map((p) => ({ x: p.x, y: p.y }));
       if (pts.length < 3) continue;

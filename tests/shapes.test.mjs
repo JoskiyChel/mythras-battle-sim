@@ -38,6 +38,26 @@ test('Формы препятствий: коллизии, обход стен �
   const polyRoute = pathFromField(polyField, { x: 8, y: 5 });
   assert.ok(polyRoute && polyRoute.distance > 6.05 && polyRoute.distance < 9);
 
+  // Повёрнутый прямоугольник: коллизии, обход и валидация карты.
+  const rotated = { kind: 'rect', x: 5, y: 5, w: 0.6, h: 3, angle: 45 };
+  assert.equal(pointInObstacle(5, 5, rotated), true);
+  assert.equal(pointInObstacle(6.2, 5, rotated), false);
+  assert.equal(collidesWithObstacle(5, 5, [rotated], 0.28), true);
+  assert.equal(straightPathBlocked({ x: 2, y: 5 }, { x: 8, y: 5 }, [rotated], [], 0.28), 'obstacle');
+  const rotField = buildMoveField({ actorPos: { x: 2, y: 5 }, speed: 9, map: map16, obstacles: [rotated], bodies: [] });
+  const rotRoute = pathFromField(rotField, { x: 8, y: 5 });
+  assert.ok(rotRoute && rotRoute.distance > 6.05 && rotRoute.distance < 9.5, 'повёрнутый прямоугольник тоже обходится');
+  const rotNorm = normalizeCustomMap({
+    name: 'Поворот', image: 'assets/maps/stone-circle.svg', cols: 14, rows: 9,
+    obstacles: [{ kind: 'rect', x: 7, y: 4.5, w: 2, h: 3, angle: 45, cover: 'full' }],
+  });
+  assert.equal(rotNorm.obstacles[0].angle, 45);
+  assert.equal(obstaclesFromBlocked(rotNorm)[0].angle, 45);
+  assert.throws(() => normalizeCustomMap({
+    name: 'Поворот', image: 'assets/maps/stone-circle.svg', cols: 14, rows: 9,
+    obstacles: [{ kind: 'rect', x: 0.4, y: 4.5, w: 2, h: 3, angle: 60 }],
+  }), /целиком лежать внутри карты/);
+
   // obstaclesFromBlocked корректно переносит форму и центр в игровой список.
   const map = normalizeCustomMap({
     name: 'Формы', image: 'assets/maps/stone-circle.svg', cols: 14, rows: 9,
@@ -83,6 +103,11 @@ test('Видимость и зона обстрела: лучи останавл
   const polygon = { kind: 'polygon', points: [{ x: 4, y: 3 }, { x: 4.6, y: 3 }, { x: 4.6, y: 7 }, { x: 4, y: 7 }] };
   const poly3 = visibilityPolygon(origin, 10, [polygon], { rays: 360 });
   assert.ok(Math.abs(poly3[0].x - 4) < 0.08, 'многоугольник тоже даёт тень');
+  const rotated = [{ kind: 'rect', x: 5, y: 5, w: 0.6, h: 3, angle: 45 }];
+  const rotShadow = visibilityPolygon(origin, 10, rotated, { rays: 360 });
+  assert.ok(rotShadow[0].x < 4.7 && rotShadow[0].x > 4.3, 'луч вправо упирается в повёрнутый прямоугольник');
+  const freeRay = visibilityPolygon(origin, 10, rotated, { rays: 360 })[90];
+  assert.ok(Math.hypot(freeRay.x - 2, freeRay.y - 5) > 9.9, 'мимо повёрнутого прямоугольника луч проходит');
 });
 
 test('Бой: укрытие и огневая зона работают с прямоугольными и многоугольными препятствиями', () => {
@@ -117,6 +142,9 @@ test('Бой: укрытие и огневая зона работают с пр
   const a3 = b2.actor('anathaim');
   const throwZone = b2.fireZone('anathaim');
   assert.ok(throwZone && throwZone.range === 30, 'метательное оружие даёт зону по максимальной дистанции броска');
+  const bowZone = b2.fireZone('eira', 'bow');
+  assert.equal(bowZone?.range, 250, 'зона для конкретного оружия считается по его дальности');
+  assert.equal(b2.fireZone('anathaim', 'shield'), null, 'щит не даёт зоны обстрела');
   // Боец без стрелкового и метательного оружия зоны обстрела не имеет.
   a3.weapons = a3.weapons.filter((w) => !(w.properties || []).includes('thrown') && w.kind !== 'ranged');
   assert.equal(b2.fireZone('anathaim'), null);

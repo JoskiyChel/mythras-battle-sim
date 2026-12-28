@@ -423,10 +423,9 @@ export function fieldOverlayHtml(battle, ui) {
   for (const o of map.obstacles || []) {
     parts.push(obstacleShapeSvg(o, { className: 'field-obstacle' }));
   }
-  if (ui.mode === 'target' && active) {
-    const fire = battle.fireZone(active.uid);
-    if (fire?.pathData) parts.push(`<path class="field-fire-zone" d="${fire.pathData}"></path>`);
-  }
+  const hoverZone = ui.hoverWeapon ? battle.fireZone(ui.hoverWeapon.actorId, ui.hoverWeapon.weaponUid) : null;
+  const fire = hoverZone ?? (ui.mode === 'target' && active ? battle.fireZone(active.uid) : null);
+  if (fire?.pathData) parts.push(`<path class="field-fire-zone${hoverZone ? ' is-hover' : ''}" d="${fire.pathData}"></path>`);
   if (focus && !isOut(focus)) {
     const cat = battle._maxMeleeReachCategory(focus);
     const r = reachRadius(cat);
@@ -525,7 +524,8 @@ function weaponHtml(battle, actor, weapon, out) {
   for (const p of weapon.properties || []) meta.push(`<span class="tag-rule">${esc(PROPERTY_LABELS[p] || p)}</span>`);
   if (!weapon.natural) meta.push(`<span class="tag-rule">Прочность ${weapon.hp}/${weapon.maxHp} · AP ${weapon.ap}</span>`);
   const guardClass = state.tone === 'ok' ? ' weapon-state--ok' : state.tone === 'warn' ? ' weapon-state--warn' : '';
-  return `<div class="weapon-card${state.tone === 'bad' ? ' is-unavailable' : ''}" title="${esc(weapon.description || '')}">
+  const distanceWeapon = weapon.kind === 'ranged' || Boolean(weapon.ranged) || (weapon.properties || []).includes('thrown');
+  return `<div class="weapon-card${distanceWeapon ? ' weapon-card--ranged' : ''}${state.tone === 'bad' ? ' is-unavailable' : ''}" data-weapon-uid="${esc(weapon.uid)}" data-weapon-actor="${esc(actor.uid)}" title="${esc(weapon.description || '')}">
     <div class="weapon-top">
       <div><div class="weapon-name">${esc(weapon.name)}</div></div>
       <div class="weapon-dmg" title="Базовый урон оружия${dm ? ' и модификатор урона' : ''}">${esc(weapon.damage)}${dm}</div>
