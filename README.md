@@ -417,6 +417,8 @@ Foundry VTT — эталон того, как настольная игра ощ
 
 ## Архитектура проекта
 
+> Аудит расширяемости, карта связности и план перехода к реестрам правил: [docs/architecture-audit.md](docs/architecture-audit.md).
+
 ```text
 MythrasBattleSim/
 ├─ index.html                  разметка, SVG-спрайт иконок
