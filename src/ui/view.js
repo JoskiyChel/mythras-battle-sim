@@ -8,6 +8,7 @@ import {
   CONTROLLERS, MAPS, SIDES, SCENARIOS, controllerById, getMap, sideById,
 } from '../data/scenarios.js';
 import { esc, icon } from './icons.js';
+import { obstacleShapeSvg } from './shapes.js';
 import { ALL_SPELLS, SPIRITS, SPELL_SCHOOLS, THEISM_RANKS, getSpell, getSpirit } from '../data/magic.js';
 import { SHEET_SKILLS } from '../data/skills.js';
 import { WEAPON_EFFECT_SHORT_LABELS, PROPERTY_LABELS } from '../data/weapons.js';
@@ -385,6 +386,7 @@ export function tokenHtml(battle, actor, ui) {
   const ctrl = controllerById(actor.controller);
   const attacking = ui.mode === 'target' && active?.uid !== actor.uid && active?.side !== actor.side;
   const targetable = attacking && !out && battle.attackOptions(active.uid, actor.uid).some((w) => w.enabled);
+  const targetCover = attacking && active && !out && actor.uid !== active.uid && actor.side !== active.side ? battle._coverAgainst(active, actor) : null;
   const classes = ['token', `token--${actor.side}`];
   if (actor.uid === battle.state.activeActor) classes.push('is-active');
   if (ui.selectedId === actor.uid) classes.push('is-selected');
@@ -396,6 +398,9 @@ export function tokenHtml(battle, actor, ui) {
   const top = (actor.pos.y / map.rows) * 100;
   const badgeHtml = badges.slice(0, 4).map((b) => `<span class="tstat tstat--${b.tone}" title="${esc(b.title)}">${icon(b.icon)}</span>`).join('');
   const statusLine = badges.map((b) => b.short).join(', ');
+  const coverBadge = targetCover && targetCover.level !== 'none'
+    ? `<span class="token-cover">${icon('shieldHalf')}${targetCover.level === 'full' ? 'Полное укрытие' : 'Частичное укрытие'}</span>`
+    : '';
   return `<button type="button" class="${classes.join(' ')}" data-token-uid="${esc(actor.uid)}" style="left:${left.toFixed(4)}%;top:${top.toFixed(4)}%;--hp:${hp}%;--hpcol:${hpColor}" aria-label="${esc(actor.name)} — ${out ? 'выведен из боя' : statusLine || 'в строю'}; управляет ${esc(ctrl.name)}" title="${esc(actor.name)}${badges.length ? ` · ${esc(statusLine)}` : ''}">
     <span class="token-pulse"></span>
     <span class="token-ring"></span>
@@ -404,6 +409,7 @@ export function tokenHtml(battle, actor, ui) {
     <span class="token-statuses">${badgeHtml}</span>
     <span class="token-ctl">${esc(ctrl.short)}</span>
     <span class="token-name">${esc(actor.name)}</span>
+    ${coverBadge}
   </button>`;
 }
 
@@ -415,7 +421,11 @@ export function fieldOverlayHtml(battle, ui) {
   const focus = ui.mode === 'move' && active ? active : selected;
   const parts = [];
   for (const o of map.obstacles || []) {
-    parts.push(`<circle class="field-obstacle" cx="${Number(o.x)}" cy="${Number(o.y)}" r="${Number(o.r)}"></circle>`);
+    parts.push(obstacleShapeSvg(o, { className: 'field-obstacle' }));
+  }
+  if (ui.mode === 'target' && active) {
+    const fire = battle.fireZone(active.uid);
+    if (fire?.pathData) parts.push(`<path class="field-fire-zone" d="${fire.pathData}"></path>`);
   }
   if (focus && !isOut(focus)) {
     const cat = battle._maxMeleeReachCategory(focus);
@@ -432,11 +442,16 @@ export function fieldOverlayHtml(battle, ui) {
     }
   }
   if (ui.mode === 'move' && active) {
-    const speed = walkSpeed(active);
-    parts.push(`<circle class="field-move-range" cx="${active.pos.x}" cy="${active.pos.y}" r="${speed}"></circle>`);
+    const reach = battle.moveReachInfo(active.uid);
+    if (reach?.pathData) parts.push(`<path class="field-move-range" d="${reach.pathData}" fill-rule="evenodd"></path>`);
     const g = ui.moveGhost;
     if (g) {
-      parts.push(`<line class="field-move-line${g.ok ? ' is-ok' : ' is-bad'}" x1="${active.pos.x}" y1="${active.pos.y}" x2="${g.x}" y2="${g.y}"></line>`);
+      if (g.ok && Array.isArray(g.path) && g.path.length > 1) {
+        const pts = g.path.map((p) => `${Number(p.x.toFixed(3))},${Number(p.y.toFixed(3))}`).join(' ');
+        parts.push(`<polyline class="field-move-line is-ok" points="${pts}" fill="none"></polyline>`);
+      } else {
+        parts.push(`<line class="field-move-line${g.ok ? ' is-ok' : ' is-bad'}" x1="${active.pos.x}" y1="${active.pos.y}" x2="${g.x}" y2="${g.y}"></line>`);
+      }
       parts.push(`<circle class="field-move-ghost${g.ok ? ' is-ok' : ' is-bad'}" cx="${g.x}" cy="${g.y}" r="0.28"></circle>`);
       parts.push(`<g class="field-move-tip${g.ok ? '' : ' is-bad'}" transform="translate(${Math.max(0.2, Math.min(map.cols - 3.9, g.x + 0.35))} ${Math.min(map.rows - 0.06, g.y + 0.45)})"><rect x="0" y="-0.26" width="3.4" height="0.36" rx="0.08"></rect><text x="0.12" y="-0.02">${g.ok ? `${g.distance.toFixed(2)} м · 1 ОД` : esc(g.reason || 'Нельзя')}</text></g>`);
     }

@@ -94,13 +94,42 @@ export function normalizeCustomMap(input, { keepId = true } = {}) {
   if (!isBuiltinBackground && !isUploadedBackground) throw new Error('Фон карты должен быть встроенным фоном или загруженным PNG / JPEG / WebP.');
   const rawObstacles = Array.isArray(input.obstacles) ? input.obstacles : [];
   if (rawObstacles.length > MAX_MAP_OBSTACLES) throw new Error(`На карте не может быть больше ${MAX_MAP_OBSTACLES} препятствий.`);
+  const r2 = (v) => Math.round(v * 100) / 100;
+  const polygonArea = (pts) => {
+    let s = 0;
+    for (let i = 0; i < pts.length; i++) {
+      const a = pts[i], b = pts[(i + 1) % pts.length];
+      s += a.x * b.y - b.x * a.y;
+    }
+    return Math.abs(s) / 2;
+  };
   const obstacles = rawObstacles.map((o, i) => {
+    const cover = ['none', 'half', 'full'].includes(o?.cover) ? o.cover : 'half';
+    if (o?.kind === 'rect') {
+      const x = Number(o.x), y = Number(o.y), w = Number(o.w), h = Number(o.h);
+      if (![x, y, w, h].every(Number.isFinite)) throw new Error(`Препятствие №${i + 1}: координаты, ширина и высота должны быть числами.`);
+      if (w < 0.3 || h < 0.3) throw new Error(`Препятствие №${i + 1}: стороны прямоугольника должны быть не меньше 0,3 м.`);
+      if (x - w / 2 < -0.01 || x + w / 2 > cols + 0.01 || y - h / 2 < -0.01 || y + h / 2 > rows + 0.01) throw new Error(`Препятствие №${i + 1}: прямоугольник должен целиком лежать внутри карты ${cols}×${rows} м.`);
+      return { kind: 'rect', x: r2(x), y: r2(y), w: r2(w), h: r2(h), cover };
+    }
+    if (o?.kind === 'polygon') {
+      const rawPts = Array.isArray(o.points) ? o.points : [];
+      if (rawPts.length < 3) throw new Error(`Препятствие №${i + 1}: у многоугольника должно быть не меньше трёх вершин.`);
+      if (rawPts.length > 64) throw new Error(`Препятствие №${i + 1}: у многоугольника слишком много вершин (максимум 64).`);
+      const points = rawPts.map((p, j) => {
+        const px = Number(p?.x), py = Number(p?.y);
+        if (![px, py].every(Number.isFinite)) throw new Error(`Препятствие №${i + 1}, вершина ${j + 1}: координаты должны быть числами.`);
+        if (px < 0 || px > cols || py < 0 || py > rows) throw new Error(`Препятствие №${i + 1}, вершина ${j + 1}: точка должна лежать внутри карты ${cols}×${rows} м.`);
+        return { x: r2(px), y: r2(py) };
+      });
+      if (polygonArea(points) < 0.02) throw new Error(`Препятствие №${i + 1}: многоугольник слишком мал.`);
+      return { kind: 'polygon', points, cover };
+    }
     const x = Number(o?.x), y = Number(o?.y), r = Number(o?.r);
     if (![x, y, r].every(Number.isFinite)) throw new Error(`Препятствие №${i + 1}: координаты и радиус должны быть числами.`);
     if (r < 0.3 || r > 4) throw new Error(`Препятствие №${i + 1}: радиус должен быть от 0,3 до 4 м.`);
     if (x < 0 || x > cols || y < 0 || y > rows) throw new Error(`Препятствие №${i + 1}: центр должен лежать внутри карты ${cols}×${rows} м.`);
-    const cover = ['none', 'half', 'full'].includes(o?.cover) ? o.cover : 'half';
-    return { x: Math.round(x * 100) / 100, y: Math.round(y * 100) / 100, r: Math.round(r * 100) / 100, cover };
+    return { x: r2(x), y: r2(y), r: r2(r), cover };
   });
   const rawLabels = Array.isArray(input.terrainLabels) ? input.terrainLabels : String(input.terrainLabels ?? '').split(',');
   const terrainLabels = [...new Set(rawLabels.map((s) => String(s ?? '').trim()).filter(Boolean))];

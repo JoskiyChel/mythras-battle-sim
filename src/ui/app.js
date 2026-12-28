@@ -753,6 +753,7 @@ function updateMoveGhost(e) {
   const ghost = {
     x: p.x, y: p.y, ok: check.ok, reason: check.reason || '',
     distance: check.ok ? check.distance : Math.hypot(p.x - active.pos.x, p.y - active.pos.y),
+    path: check.ok ? check.path : null, around: Boolean(check.around),
   };
   const prev = ui.moveGhost;
   if (prev && prev.ok === ghost.ok && Math.abs(prev.x - ghost.x) < 0.02 && Math.abs(prev.y - ghost.y) < 0.02 && prev.reason === ghost.reason) return;
@@ -803,6 +804,7 @@ function openAttackModal(attackerId, targetId) {
       detailBits.push(esc(w.styleName));
       if (w.gradeText) detailBits.push(esc(w.gradeText));
       if (w.kind === 'ranged' && w.rangeNote) detailBits.push(esc(w.rangeNote));
+      if (w.kind === 'ranged' && w.cover && w.cover.level !== 'none') detailBits.push(w.cover.level === 'full' ? 'цель в полном укрытии (−1 ступень)' : 'цель за частичным укрытием');
       if (w.thrown) detailBits.push('метание: оружие покинет руку');
       if (w.aimed) detailBits.push('прицеливание учтено');
       if (w.reachNote) detailBits.push(esc(w.reachNote));

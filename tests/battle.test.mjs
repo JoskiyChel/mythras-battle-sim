@@ -256,7 +256,14 @@ test('Свободное перемещение: метры, препятств�
   assert.equal(battle.canMoveTo('a', 3, 1).ok, true);
   assert.match(battle.canMoveTo('a', 9, 1).reason, /Слишком далеко/);
   assert.match(battle.canMoveTo('a', 4, 2).reason, /препятствие/); // камень 3,2
-  assert.match(battle.canMoveTo('a', 5, 2.5).reason, /путь перекрыт/);
+  const around = battle.canMoveTo('a', 5, 2.5);
+  assert.equal(around.ok, true, 'точка за камнем достижима обходом, а не только по прямой');
+  assert.equal(around.around, true);
+  assert.ok(around.path.length > 2, 'маршрут содержит точки обхода');
+  assert.ok(around.distance > Math.hypot(3, 1), 'длина пути в обход больше прямой');
+  assert.ok(around.distance <= 6 + 0.03, 'обход укладывается в скорость 6 м');
+  const reach = battle.moveReachInfo('a');
+  assert.ok(reach && reach.loops.length >= 1 && /^M/.test(reach.pathData), 'область достижимости строится для оверлея');
   assert.match(battle.canMoveTo('a', 0.1, 1).reason, /пределами поля/);
   assert.match(battle.canMoveTo('a', 14, 5.5).reason, /Слишком далеко|препятствие/);
   a.conditions.braced = true;

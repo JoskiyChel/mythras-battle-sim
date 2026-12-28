@@ -75,6 +75,9 @@ import {
   distance as geoDistance,
   insideBounds,
   obstaclesFromBlocked,
+  distancePointToObstacle,
+  pointInObstacle,
+  segmentIntersectsObstacle,
   pointOnRay,
   pointSegmentProjection,
   reachRadius,
@@ -83,6 +86,8 @@ import {
   slideDisplacement,
   straightPathBlocked,
 } from './geometry.js';
+import { buildMoveField, pathFromField, reachableOutline, outlineToPathData } from './navigation.js';
+import { visibilityPolygon, polygonPathData } from './visibility.js';
 
 const LOCATION_LEG_RE = /(rLeg|lLeg|rFore|lFore)$/;
 const MAX_LOG = 400;
@@ -1688,17 +1693,17 @@ export class Battle {
     let best = null;
     for (const o of this._obstacles()) {
       if (!o.cover || o.cover === 'none') continue;
-      if (Math.hypot(ax - o.x, ay - o.y) < o.r) continue; // стрелок прячется за тем же укрытием
+      if (pointInObstacle(ax, ay, o)) continue; // стрелок прячется за тем же укрытием
       const proj = pointSegmentProjection(o.x, o.y, ax, ay, tx, ty);
-      const onLine = proj.t > 0.04 && proj.t < 0.985 && proj.dist < o.r + 0.22;
-      const nearTarget = Math.hypot(tx - o.x, ty - o.y) <= o.r + 1.2;
+      const onLine = proj.t > 0.04 && proj.t < 0.985 && segmentIntersectsObstacle(ax, ay, tx, ty, o, 0.22);
+      const nearTarget = distancePointToObstacle(tx, ty, o) <= 1.2;
       const isTaken = Boolean(taken && taken === o.key && nearTarget);
       if (!nearTarget) continue;
       if (!onLine && !isTaken) continue;
       let level = o.cover === 'full' ? 'full' : 'half';
       // Приседание/действие «Укрыться» за частичным укрытием поднимает защиту до полной.
       if (isTaken) level = 'full';
-      const cand = { level, ap: this._coverAp(level), key: o.key, material: o.cover, x: o.x, y: o.y, r: o.r, t: proj.t, taken: isTaken };
+      const cand = { level, ap: this._coverAp(level), key: o.key, material: o.cover, x: o.x, y: o.y, r: o.r ?? 0, kind: o.kind ?? 'circle', t: proj.t, taken: isTaken };
       if (!best || cand.t > best.t) best = cand;
     }
     return best ?? { level: 'none', ap: 0, key: null };
@@ -1717,8 +1722,8 @@ export class Battle {
     if (actor.conditions.inCover) return { enabled: true, inCover: true, label: 'Покинуть укрытие (свободно)' };
     if (actor.conditions.prone || actor.conditions.grappledBy || actor.conditions.grappling) return { enabled: false, reason: 'Нельзя укрыться лёжа или в захвате' };
     const candidates = this._obstacles()
-      .filter((o) => o.cover && o.cover !== 'none' && Math.hypot(actor.pos.x - o.x, actor.pos.y - o.y) <= o.r + 0.95)
-      .sort((a, b) => Math.hypot(actor.pos.x - a.x, actor.pos.y - a.y) - Math.hypot(actor.pos.x - b.x, actor.pos.y - b.y));
+      .filter((o) => o.cover && o.cover !== 'none' && distancePointToObstacle(actor.pos.x, actor.pos.y, o) <= 0.95)
+      .sort((a, b) => distancePointToObstacle(actor.pos.x, actor.pos.y, a) - distancePointToObstacle(actor.pos.x, actor.pos.y, b));
     if (!candidates.length) return { enabled: false, reason: 'Рядом нет укрытия (нужно вплотную к камню, дереву, стене или кругу препятствия)' };
     const o = candidates[0];
     return { enabled: true, inCover: false, obstacle: { ...o }, label: `Укрыться за препятствием (${o.cover === 'full' ? 'полное укрытие' : 'частичное → полное при приседании'}) · 1 ОД` };
@@ -1735,7 +1740,7 @@ export class Battle {
     if (!info.enabled) throw new BattleError(info.reason || 'Укрыться невозможно.');
     this._assertAP(actor, 1);
     this._spendAP(actor, 1);
-    actor.conditions.inCover = { key: info.obstacle.key, cover: info.obstacle.cover, x: info.obstacle.x, y: info.obstacle.y, r: info.obstacle.r, round: this.state.round };
+    actor.conditions.inCover = { key: info.obstacle.key, cover: info.obstacle.cover, x: info.obstacle.x, y: info.obstacle.y, r: info.obstacle.r ?? 0, kind: info.obstacle.kind ?? 'circle', round: this.state.round };
     this._log({ type: 'turn', tone: 'steel', actorId: actor.uid, title: `Укрытие: ${actor.name}`, text: `${actor.name} укрывается за препятствием. Пока боец не двигается, дистанционные атаки через это укрытие считают его полностью укрытым (−1 ступень на бросок, укрытие поглощает до ${this._coverAp('full')} урона).` });
     this._completeActiveTurn(actor);
     return { ok: true, cover: { ...actor.conditions.inCover } };
@@ -2352,6 +2357,7 @@ export class Battle {
           aimed: Boolean(actor.aimed),
           rangeGrade: gd.range,
           baseGrade: gd.base,
+          cover: this._coverAgainst(actor, target),
         };
         if (gd.band === 'out') { info.enabled = false; info.reason = `Вне дальности (${gd.distance.toFixed(1)} м > ${weapon.ranged.range[2]} м)`; }
         else if (gd.grade <= -4) { info.enabled = false; info.reason = 'Слишком трудно (Безнадёжно)'; }
@@ -4992,9 +4998,57 @@ export class Battle {
     if (dist > info.speed + 0.02) return { ok: false, reason: `Слишком далеко: ${dist.toFixed(1)} м при скорости ${info.speed} м.` };
     const destErr = this._destinationError(actor, x, y);
     if (destErr) return { ok: false, reason: destErr };
-    const blocked = straightPathBlocked(actor.pos, target, this._obstacles(), this._bodies(actor.uid), ACTOR_RADIUS);
-    if (blocked) return { ok: false, reason: 'Прямой путь перекрыт препятствием или другим бойцом. Выберите точку с обходом.' };
-    return { ok: true, distance: dist };
+    const obstacles = this._obstacles();
+    const bodies = this._bodies(actor.uid);
+    if (straightPathBlocked(actor.pos, target, obstacles, bodies, ACTOR_RADIUS) === null) {
+      return { ok: true, distance: dist, path: [{ ...actor.pos }, { x, y }], around: false };
+    }
+    // Прямой отрезок перекрыт — ищем обход по полю достижимости (с учётом длины пути, а не только радиуса).
+    const field = this._moveField(actor, info.speed);
+    const route = pathFromField(field, target);
+    if (!route) return { ok: false, reason: 'Путь перекрыт препятствием или другим бойцом: обхода в пределах скорости нет.' };
+    if (route.distance > info.speed + 0.03) return { ok: false, reason: `Слишком далеко в обход: ${route.distance.toFixed(1)} м при скорости ${info.speed} м.` };
+    return { ok: true, distance: route.distance, path: route.path, around: true };
+  }
+
+  _moveField(actor, speed) {
+    const obstacles = this._obstacles();
+    const bodies = this._bodies(actor.uid);
+    const obstacleSig = obstacles.map((o) => `${o.kind ?? 'circle'}:${o.x},${o.y},${o.r ?? ''},${o.w ?? ''},${o.h ?? ''},${o.points?.length ?? ''}`).join(';');
+    const bodySig = bodies.map((b) => `${b.uid}:${b.x},${b.y}`).join(';');
+    const key = `${this.state.mapId}|${actor.pos.x},${actor.pos.y},${speed}|${obstacleSig}|${bodySig}`;
+    if (this._moveFieldCache?.key === key) return this._moveFieldCache.field;
+    const field = buildMoveField({ actorPos: actor.pos, speed, map: this.map, obstacles, bodies });
+    this._moveFieldCache = { key, field };
+    this._moveReachCache = null;
+    return field;
+  }
+
+  /** Область, достижимая за скорость перемещения с обходом препятствий: контуры для пунктирного оверлея. */
+  moveReachInfo(actorId) {
+    const actor = this.actor(actorId);
+    if (!actor) return null;
+    const info = this.moveInfo(actorId);
+    if (!info.enabled) return null;
+    const field = this._moveField(actor, info.speed);
+    if (this._moveReachCache?.field !== field) {
+      const loops = reachableOutline(field, info.speed);
+      this._moveReachCache = { field, loops, pathData: outlineToPathData(loops) };
+    }
+    return { speed: info.speed, loops: this._moveReachCache.loops, pathData: this._moveReachCache.pathData };
+  }
+
+  /** Зона обстрела/видимости бойца: круг максимальной дальности его метательного/стрелкового оружия с вырезами за укрытиями. */
+  fireZone(actorId) {
+    const actor = this.actor(actorId);
+    if (!actor || isOut(actor)) return null;
+    const weapons = actor.weapons.filter((w) => (w.kind === 'ranged' || w.ranged || (w.properties || []).includes('thrown')) && !this.weaponUnavailable(actor, w));
+    const ranges = weapons.map((w) => Number(w.ranged?.range?.[2] ?? w.thrownRange?.[2])).filter((v) => Number.isFinite(v) && v > 0);
+    if (!ranges.length) return null;
+    const range = Math.max(...ranges);
+    const blockers = this._obstacles().filter((o) => o.cover && o.cover !== 'none');
+    const polygon = visibilityPolygon(actor.pos, range, blockers, { rays: 360 });
+    return { range, polygon, pathData: polygonPathData(polygon) };
   }
 
   moveActiveTo(x, y) {
@@ -5016,10 +5070,10 @@ export class Battle {
       tone: 'steel',
       actorId: actor.uid,
       title: `Перемещение: ${actor.name}`,
-      text: `Прошёл ${check.distance.toFixed(2)} м: (${from.x.toFixed(2)}, ${from.y.toFixed(2)}) → (${actor.pos.x.toFixed(2)}, ${actor.pos.y.toFixed(2)}). Пассивное прикрытие, прицеливание, упор, укрытие и приседание сброшены.`,
+      text: `Прошёл ${check.distance.toFixed(2)} м${check.around ? ' (в обход препятствий)' : ''}: (${from.x.toFixed(2)}, ${from.y.toFixed(2)}) → (${actor.pos.x.toFixed(2)}, ${actor.pos.y.toFixed(2)}). Пассивное прикрытие, прицеливание, упор, укрытие и приседание сброшены.`,
     });
     this._completeActiveTurn(actor);
-    return { ok: true, distance: check.distance };
+    return { ok: true, distance: check.distance, path: check.path, around: check.around };
   }
 
   // ── упор (Упереться) ──

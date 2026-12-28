@@ -475,3 +475,14 @@ body { background: var(--ink); color: var(--paper); }
   .ref-scroll-hint { display: block; margin: 0 0 6px; font-size: 11px; color: var(--muted); }
 }
 body:has(.modal-root.is-open) .toast-root { top: 14px; bottom: auto; }
+
+/* Зона обстрела/видимости и бейдж укрытия цели в режиме выбора цели */
+.field-fire-zone { fill: rgba(196, 78, 66, 0.085); stroke: rgba(224, 116, 99, 0.82); stroke-width: 0.045; stroke-dasharray: 0.2 0.12; pointer-events: none; }
+.token-cover {
+  position: absolute; left: 50%; bottom: calc(100% + 5px); transform: translateX(-50%);
+  display: inline-flex; align-items: center; gap: 3px; white-space: nowrap;
+  padding: 1px 6px; border-radius: 5px; border: 1px solid rgba(226, 193, 141, 0.38);
+  background: rgba(20, 19, 15, 0.94); color: #e7d5b7; font-size: 9.5px; font-weight: 600; line-height: 1.35;
+  pointer-events: none; z-index: 4;
+}
+.token-cover .icon { width: 10px; height: 10px; color: var(--gold); }

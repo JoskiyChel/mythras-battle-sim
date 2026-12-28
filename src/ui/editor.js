@@ -13,7 +13,7 @@ import {
 import { REACH_CATEGORY_NAMES, reachRadius } from '../core/geometry.js';
 import { icon, esc } from './icons.js';
 import {
-  MAGIC_SKILLS, SPELL_LISTS, SPELL_SCHOOLS, SPIRITS, SPIRIT_TYPES, SPIRITS_BY_TYPE, THEISM_RANKS,
+  MAGIC_SCHOOLS, MAGIC_SKILLS, SPELL_LISTS, SPELL_SCHOOLS, SPIRITS, SPIRIT_TYPES, SPIRITS_BY_TYPE, THEISM_RANKS,
 } from '../data/magic.js';
 import { COMBAT_SKILLS } from '../data/skills.js';
 import { WEAPON_EFFECT_META, PROPERTY_META } from '../data/weapons.js';
@@ -667,12 +667,6 @@ function magicHtml(d) {
   const reserve = Math.floor(pow * (rank.reserve || 0));
   const binding = num(m.skills?.binding);
   const limit = 3 * Math.max(0, Math.ceil(binding / 10));
-  const skillInputs = MAGIC_SKILLS.map((s) => `<label class="editor-skill"><span>${esc(s.name)}</span><input class="input" type="number" min="0" max="300" step="1" data-edit-number="1" data-edit-path="magic.skills.${s.id}" value="${esc(m.skills?.[s.id] ?? 0)}"></label>`).join('');
-  const group = (school, title, iconName) => {
-    const chosen = m.spells?.[school] || [];
-    const boxes = Object.values(SPELL_LISTS[school]).map((sp) => `<label class="editor-tag-check" title="${esc(sp.desc)}"><input type="checkbox" data-edit-path="magic.spells.${school}" data-edit-list="1" value="${esc(sp.id)}" ${chosen.includes(sp.id) ? 'checked' : ''}><span>${esc(sp.name)}</span></label>`).join('');
-    return `<div class="magic-pick-group"><div class="magic-pick-title">${icon(iconName)} ${esc(title)}</div><div class="magic-pick-list">${boxes}</div></div>`;
-  };
   const knownSpirits = m.spells?.spirits || [];
   const spiritGroups = Object.entries(SPIRIT_TYPES).map(([typeId, type]) => {
     const items = SPIRITS_BY_TYPE[typeId] || [];
@@ -680,14 +674,33 @@ function magicHtml(d) {
     const boxes = items.map((sp) => `<label class="editor-tag-check${sp.hostile ? ' is-hostile' : ''}" title="${esc(sp.desc)}"><input type="checkbox" data-edit-path="magic.spells.spirits" data-edit-list="1" value="${esc(sp.id)}" ${knownSpirits.includes(sp.id) ? 'checked' : ''}><span>${esc(sp.name)} <em class="muted">· POW ${sp.pow} · Инт. ${sp.intensity}${sp.hostile ? ' · враждебный' : ''}</em></span></label>`).join('');
     return `<details class="magic-spirit-group"${count ? ' open' : ''}><summary><b>${esc(type.name)}</b> <span class="muted">${count ? `выбрано: ${count}` : ''}</span><small>${esc(type.desc)}</small></summary><div class="magic-pick-list">${boxes}</div></details>`;
   }).join('');
+  const spellBoxes = (schoolId) => {
+    const chosen = m.spells?.[schoolId] || [];
+    return Object.values(SPELL_LISTS[schoolId] || {}).map((sp) => `<label class="editor-tag-check" title="${esc(sp.desc)}"><input type="checkbox" data-edit-path="magic.spells.${schoolId}" data-edit-list="1" value="${esc(sp.id)}" ${chosen.includes(sp.id) ? 'checked' : ''}><span>${esc(sp.name)}</span></label>`).join('');
+  };
+  const schoolSection = (school) => {
+    const skillInputs = (school.skillIds || []).map((id) => {
+      const sk = MAGIC_SKILLS.find((x) => x.id === id);
+      if (!sk) return '';
+      return `<label class="editor-skill"><span>${esc(sk.name)}</span><input class="input" type="number" min="0" max="300" step="1" data-edit-number="1" data-edit-path="magic.skills.${id}" value="${esc(m.skills?.[id] ?? 0)}"></label>`;
+    }).join('');
+    const isSpirits = school.kind === 'spirits';
+    const count = isSpirits ? knownSpirits.length : (m.spells?.[school.id] || []).length;
+    const countLabel = isSpirits ? `духов: ${count} из ${SPIRITS.length}` : `заклинаний: ${count}`;
+    const content = isSpirits ? `<div class="magic-spirit-groups">${spiritGroups}</div>` : `<div class="magic-pick-list">${spellBoxes(school.id)}</div>`;
+    return `<details class="magic-school" open data-magic-school="${school.id}">
+      <summary class="magic-school-head">${icon(school.uiIcon)} <strong>${esc(school.editorTitle || school.name)}</strong><span class="magic-school-count">${countLabel}</span></summary>
+      <div class="magic-school-body">
+        <div class="editor-skills-grid editor-skills-grid--school">${skillInputs}</div>
+        ${content}
+      </div>
+    </details>`;
+  };
+  const sections = MAGIC_SCHOOLS.slice().sort((a, b) => (a.editorOrder ?? 99) - (b.editorOrder ?? 99)).map(schoolSection).join('');
   const limits = `MP=${pow}; резерв преданности ${reserve} MP (${esc(rank.name)}); предел POW духа ${limit} (Связывание ${binding}%); теизм: Интенсивность ${Math.max(1, Math.floor(num(m.skills?.devotion) / 10))}; колдовство: Интенсивность ${Math.max(1, Math.floor(num(m.skills?.invocation) / 10))}, пул формирования ${Math.ceil(num(m.skills?.shaping) / 10)}; мистицизм: макс. Интенсивность ${Math.floor(num(m.skills?.mysticism) / 20)}, вместимость ${Math.floor(num(m.skills?.meditation) / 10)}, активных талантов до ${Math.floor(pow / 2)}.`;
   return `<div class="magic-rank-row">${selectField('Ранг в культе (для теизма)', 'magic.theismRank', m.theismRank, THEISM_RANKS.map((r) => [r.id, `${r.name} · резерв ${Math.round(r.reserve * 100)}% POW`]))}<div class="editor-field editor-field--note"><span class="field-label">Производные магии</span><small class="editor-hint">${esc(limits)}</small></div></div>
-    <div class="editor-subhead">Магические навыки (0–300%)</div>
-    <div class="editor-skills-grid">${skillInputs}</div>
-    <div class="editor-subhead">Известные заклинания</div>
-    <div class="magic-pick-groups">${SPELL_SCHOOLS.slice().sort((a, b) => a.editorOrder - b.editorOrder).map((s) => group(s.id, s.editorTitle, s.uiIcon)).join('')}</div>
-    <div class="editor-subhead">Связанные духи <span class="muted">· выбрано ${knownSpirits.length} из ${SPIRITS.length}</span></div>
-    <div class="magic-spirit-groups">${spiritGroups}</div>
+    <div class="editor-hint" style="margin:4px 0 9px">${icon('info')} Каждая школа — отдельный раздел: раскройте его, чтобы задать навыки школы и выбрать заклинания или духов. Заголовок раздела сворачивает и разворачивает его.</div>
+    <div class="magic-schools">${sections}</div>
     <div class="editor-hint" style="margin-top:9px">${icon('info')} Бойцы без магических навыков и существ играются как обычно. MP восстанавливаются только в новом бою; снятие своей магии в бою — свободное действие.</div>`;
 }
 
