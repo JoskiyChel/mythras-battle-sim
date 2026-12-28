@@ -12,6 +12,7 @@ import {
   ALL_SPELLS, FOLK_SPELLS, MIRACLES, MYSTIC_TALENTS, SORCERY_SPELLS, SPELL_LISTS, THEISM_RANKS, getSpell, getSpirit,
 } from '../data/magic.js';
 import { REACH_CATEGORY_NAMES, reachRadius } from '../core/geometry.js';
+import { isEdgedMeleeWeapon } from '../data/weapons.js';
 import { icon, esc } from './icons.js';
 import { isSoundEnabled, setSoundEnabled, sfx } from './sound.js';
 import {
@@ -1518,8 +1519,12 @@ function damageBreakdownHtml(result, ex) {
     prev = d.afterParry;
   }
   if (d.afterGuard !== prev) {
-    rows.push(`<div class="dmg-row is-minus"><span>Пассивный блок щитом</span><b>${d.afterGuard}</b></div>`);
+    rows.push(`<div class="dmg-row is-minus"><span>Пассивный блок</span><b>${d.afterGuard}</b></div>`);
     prev = d.afterGuard;
+  }
+  if (d.afterCover != null && d.afterCover !== prev) {
+    rows.push(`<div class="dmg-row is-minus"><span>Укрытие</span><b>${d.afterCover}</b></div>`);
+    prev = d.afterCover;
   }
   if (d.sunder) {
     rows.push(`<div class="dmg-row"><span>Раскалывание: AP ${d.sunder.before} → ${d.sunder.after}</span><b>−${d.armorAbsorbed}</b></div>`);
@@ -1535,7 +1540,7 @@ function damageBreakdownHtml(result, ex) {
 
 function openResultModal(result, ex, choices) {
   const attacker = battle.actor(ex.attackerId);
-  const target = battle.actor(ex.targetId);
+  const target = battle.actor(result.targetId ?? ex.targetId) ?? battle.actor(ex.targetId);
   const baseWeapon = attacker.weapons.find((w) => w.uid === (ex.baseWeaponUid ?? ex.weaponUid)) ?? attacker.weapons.find((w) => w.uid === ex.weaponUid);
   const weaponLabel = ex.mode === 'weapon'
     ? `${ex.attackProfile?.name || baseWeapon?.name || 'оружие'} → ${target.weapons.find((w) => w.uid === ex.targetWeaponUid)?.name || 'оружие'}`
@@ -1576,7 +1581,7 @@ function openResultModal(result, ex, choices) {
       </div>
     </div>`);
   }
-  if (result.notes?.length && !hit) {
+  if (result.notes?.length) {
     left.push(`<div class="result-block"><div class="result-block-head"><span>Заметки обмена</span></div><div class="dmg-table">${result.notes.map((n) => `<div class="dmg-row"><span style="flex:1">${esc(n)}</span></div>`).join('')}</div></div>`);
   }
   const stateNotes = [];
@@ -1601,7 +1606,7 @@ function openResultModal(result, ex, choices) {
       <div class="loc-hit">
         <span class="loc-hit-mark">${h.chosen ? icon('target') : (h.roll ?? '?')}</span>
         <div class="loc-hit-info"><strong>${esc(h.name)}</strong><small>${h.chosen ? 'локация выбрана спецэффектом' : `случайная локация · d20 = ${h.roll}`}${locMeta?.type === 'vital' ? ' · жизненно важная' : ''}</small></div>
-        <div style="margin-left:auto;text-align:right"><div class="muted" style="font-size:8.5px;letter-spacing:.1em;text-transform:uppercase">Урон</div><div class="serif" style="font-size:25px;line-height:1;color:var(--gold-hi)">${result.hpDamage > 0 ? `−${result.hpDamage}` : '0'}</div></div>
+        <div style="margin-left:auto;text-align:right"><div class="muted" style="font-size:10px">Урон</div><div class="serif" style="font-size:25px;line-height:1;color:var(--gold-hi)">${result.hpDamage > 0 ? `−${result.hpDamage}` : '0'}</div></div>
       </div>
       <div class="dmg-formula">${esc(result.rawDamage?.text || d.text || '')}</div>
       <div class="dmg-table">${damageBreakdownHtml(result, ex)}</div>
@@ -2121,7 +2126,8 @@ function referenceBody(activeTab = 'cycle') {
       <div class="ref-card"><h4>Снижение урона парированием</h4><table class="ref-table"><tr><td>Оружие ≥ оружия атаки</td><td>Урон 0</td></tr><tr><td>На один размер меньше</td><td>Половина урона (округление вверх)</td></tr><tr><td>На два размера меньше</td><td>Урон не снижается</td></tr></table><p style="margin-top:6px">Затем из остатка вычитается броня локации (AP). «Обход парирования» и «Усиленное парирование» меняют это правило.</p></div>
       <div class="ref-card"><h4>Уклонение</h4><p>Встречный бросок Уклонения против атаки. Если атакующий выигрывает — урон как обычно; если выигрывает защищающийся — урон полностью избегается. Уклонение всегда оставляет защищающегося лежащим (если он уже лежал — остаётся лежать). Связанный Захватом или Опутыванием уклониться не может.</p></div>
     </div>`;
-  const effects = `<p class="ref-lead">Победитель дифференциального броска выбирает эффекты <b>до броска урона</b>. Спецэффекты не зависят от того, прошёл ли урон. Ниже — 36 боевых эффектов, автоматизированных в симуляторе (некоторые указаны отдельно для атаки и защиты, поэтому строк ${EFFECTS_REF_ROWS.length}).</p>
+  const effects = `<p class="ref-lead">Победитель дифференциального броска выбирает эффекты <b>до броска урона</b>. Спецэффекты не зависят от того, прошёл ли урон. Ниже — 42 боевых эффекта, автоматизированных в симуляторе (некоторые указаны отдельно для атаки и защиты, поэтому строк ${EFFECTS_REF_ROWS.length}).</p>
+    <p class="ref-scroll-hint">Таблица прокручивается вбок →</p>
     <table class="ref-table"><thead><tr><th>Эффект</th><th>Сторона</th><th>Условие</th><th>Действие</th></tr></thead><tbody>${EFFECTS_REF_ROWS.map(([n, s, c, t]) => `<tr><td>${esc(n)}</td><td>${esc(s)}</td><td>${esc(c)}</td><td>${esc(t)}</td></tr>`).join('')}</tbody></table>
     <div class="ref-card" style="margin-top:9px"><h4>Что остаётся Ведущему</h4><p>Автоматизированы все эффекты из таблицы выше: захваты, борьба, опутывание, Шквал, Ремиз, Отход, Отбрасывание, Сквозное пробитие, Захват оружия и другие. Внезапность настраивается в меню боя в начале первого раунда (её обнаружение — проверка Восприятия против Скрытности — за Ведущим). Вне движка остаются: «Убить бесшумно», секретный «Подготовить контрприём», «Подменить цель», «Свалить врага» для осадного/огнестрельного оружия, укрытия и стрельба в толпу, верховая и разгонная атаки, а также магия. Их разрешает Ведущий.</p></div>`;
   const wounds = `
@@ -2314,7 +2320,8 @@ function magicWeaponEligible(actor, spellId) {
   return actor.weapons.filter((w) => {
     if (w.natural || w.kind === 'natural' || w.broken || w.dropped || w.embeddedIn || w.grabbedBy) return false;
     if (spellId === 'folkFirearrow') return w.kind === 'ranged' || (w.properties || []).includes('thrown');
-    if (spellId === 'folkSharp' || spellId === 'folkFireblade') return w.kind !== 'ranged' && /d\d+/.test(w.damage || '');
+    if (spellId === 'folkSharp') return isEdgedMeleeWeapon(w) && /d\d+/.test(w.damage || '');
+    if (spellId === 'folkFireblade') return w.kind !== 'ranged' && /d\d+/.test(w.damage || '');
     return false;
   });
 }
@@ -2493,7 +2500,7 @@ function openCastDialog(actorId, kind, id) {
       fields = `<div class="info-callout">${icon('alert')}<span>Рядом нет раненых союзников (нужно касание, ≤ 1 м).</span></div>`;
     }
   } else if (kind === 'theism' && id === 'miracleLightning') {
-    const range = 10 * actor.stats.pow;
+    const range = 10 * (info.limits.theismIntensity || 1);
     const targets = enemies.filter((a) => magicDist(actor, a) <= range + 0.05);
     if (targets.length) {
       fields = `<div class="cast-fields">${selectField(`Цель (дальность ${range} м)`, 'castTarget', targets.map((a) => [a.uid, `${a.name} · ${magicDist(actor, a).toFixed(1)} м`]), targets[0].uid)}</div><div class="info-callout">${icon('info')}<span>${esc(spell.desc)} Интенсивность чуда: ${info.limits.theismIntensity} → ${Math.max(1, Math.floor(info.limits.theismIntensity / 2))}d6.</span></div>`;
@@ -2501,8 +2508,10 @@ function openCastDialog(actorId, kind, id) {
       fields = `<div class="info-callout">${icon('alert')}<span>В радиусе ${range} м нет противников.</span></div>`;
     }
   } else if (kind === 'theism' && id === 'miracleTrueshot') {
-    const targets = [actor, ...others].filter((a) => magicDist(actor, a) <= 1.05 + 0.05);
-    fields = `<div class="cast-fields">${selectField('Получатель (касание ≤ 1 м)', 'castTarget', targets.map((a) => [a.uid, `${a.name}${a.uid === actor.uid ? ' (себе)' : ''}`]), actor.uid)}</div><div class="info-callout">${icon('info')}<span>${esc(spell.desc)}</span></div>`;
+    const range = 10 * (info.limits.theismIntensity || 1);
+    const targets = [actor, ...others].filter((a) => magicDist(actor, a) <= range + 0.05);
+    if (targets.length) fields = `<div class="cast-fields">${selectField(`Получатель (дальность ${range} м)`, 'castTarget', targets.map((a) => [a.uid, `${a.name}${a.uid === actor.uid ? ' (себе)' : ''}`]), actor.uid)}</div><div class="info-callout">${icon('info')}<span>${esc(spell.desc)}</span></div>`;
+    else fields = `<div class="info-callout">${icon('alert')}<span>В радиусе ${range} м нет подходящих получателей.</span></div>`;
   } else if (kind === 'sorcery') {
     const targetOptions = id === 'sorcerySlow' ? enemies : [actor, ...others, ...enemies];
     fields = `<div class="cast-fields">${selectField(id === 'sorcerySlow' ? 'Цель (только противник)' : 'Цель', 'castTarget', targetOptions.map((a) => [a.uid, `${a.name}${a.uid === actor.uid ? ' (себе)' : ` · ${a.side === actor.side ? 'союзник' : 'противник'}`}`]), actor.uid)}

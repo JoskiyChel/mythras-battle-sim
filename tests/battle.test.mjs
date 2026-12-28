@@ -660,7 +660,7 @@ test('Изменение дистанции: контратака длинным
   assert.equal(ex.defense.type, 'evade');
   assert.equal(ex.diff.winner, 'attacker');
   assert.equal(ex.attackerSuccess, true);
-  assert.equal(a.ap.current, 3, 'контратака на сближении не тратит ОД защищающегося');
+  assert.equal(a.ap.current, 2, 'контратака на сближении тратит 1 ОД защищающегося (вместо уклонения)');
   assert.equal(k.ap.current, 2);
   assert.equal(b.state.activeActor, 'ksenos');
   let bills = b.getEffectOptions(ex);

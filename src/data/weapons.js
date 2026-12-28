@@ -468,6 +468,16 @@ export function makeUnarmedWeapon() {
 }
 
 /** Создаёт экземпляр оружия для бойца. */
+const BLUNT_MELEE_IDS = new Set(['ogreClub', 'club', 'mace', 'warhammer', 'maul', 'quarterstaff', 'staff', 'whip', 'net', 'chain']);
+/** «Острый клинок» — только рубящее/колющее оружие ближнего боя (не щиты, не дробящее, не гибкое/опутывающее). */
+export function isEdgedMeleeWeapon(w) {
+  if (!w || w.kind !== 'melee') return false;
+  if (BLUNT_MELEE_IDS.has(w.weaponId ?? w.id)) return false;
+  const props = w.properties || [];
+  if (props.includes('entangling') || props.includes('flexible')) return false;
+  return true;
+}
+
 export function makeWeapon(instanceId, weaponId, overrides = {}) {
   const base = WEAPONS[weaponId];
   if (!base && !overrides.customBase) throw new Error(`Неизвестное оружие: ${weaponId}`);

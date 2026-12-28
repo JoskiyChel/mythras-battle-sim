@@ -17,6 +17,7 @@ const cssFiles = [
   'src/styles/game.css',
   'src/styles/flows.css',
   'src/styles/editor.css',
+  'src/styles/unslop.css',
 ];
 const cssParts = [];
 for (const rel of cssFiles) {

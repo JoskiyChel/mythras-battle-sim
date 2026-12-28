@@ -38,7 +38,7 @@ import {
 import { parseFormula } from './dice.js';
 import { getMap, getScenario, controllerById, spawnCells } from '../data/scenarios.js';
 import { makeCombatant } from '../data/roster.js';
-import { WEAPONS, makeUnarmedWeapon } from '../data/weapons.js';
+import { WEAPONS, isEdgedMeleeWeapon, makeUnarmedWeapon } from '../data/weapons.js';
 import { getMount } from '../data/mounts.js';
 import {
   ALL_SPELLS,
@@ -390,6 +390,7 @@ export class Battle {
           } else keep.push(eff);
         }
         actor.magic.effects = keep;
+        this._recomputeMagicDerived(actor);
       }
       if (actor.conditions.shock && actor.conditions.shockUntilRound && s.round >= actor.conditions.shockUntilRound) {
         actor.conditions.shock = false;
@@ -524,6 +525,7 @@ export class Battle {
       }
       s.activeActor = next.uid;
       next.actedThisCycle = false;
+      this._snapshotTurnConditions(next);
       if (s.pendingRiposte?.targetId === next.uid) {
         const rp = s.pendingRiposte;
         const attacker = this.actor(rp.attackerId);
@@ -625,7 +627,7 @@ export class Battle {
     return this._maxMagicMod(actor, 'wardSpirits');
   }
 
-  _addMagicEffect(target, { spellId, school, name, sourceId, mods = {}, rollback = {}, duration = '', durationMinutes = null }) {
+  _addMagicEffect(target, { spellId, school, name, sourceId, mods = {}, rollback = {}, duration = '', durationMinutes = null, intensity = 1 }) {
     target.magic = target.magic ?? defaultMagicState();
     if (!Array.isArray(target.magic.effects)) target.magic.effects = [];
     const seq = (this.state.magicSeq = (this.state.magicSeq || 0) + 1);
@@ -636,6 +638,7 @@ export class Battle {
       name,
       sourceId: sourceId ?? target.uid,
       targetId: target.uid,
+      intensity: Math.max(1, Number(intensity) || 1),
       mods: structuredClone(mods),
       rollback: structuredClone(rollback),
       duration,
@@ -643,29 +646,72 @@ export class Battle {
       createdRound: this.state.round,
     };
     target.magic.effects.push(effect);
+    this._recomputeMagicDerived(target);
     return effect;
   }
 
-  /** Применяет модификаторы, требующие немедленной мутации полей бойца; возвращает данные для отката. */
+  /** Запоминает исходные производные бойца до первого магического усиления. */
+  _ensureMagicBase(target) {
+    if (target.magicBase) return;
+    target.magicBase = {
+      styles: target.styles.map((s) => ({ id: s.id, value: s.value })),
+      evade: target.skills.evade ?? 0,
+      moveBase: target.moveBase,
+      dm: structuredClone(target.dm),
+    };
+  }
+
+  /**
+   * Пересчитывает производные от магии заново от базовых значений.
+   * Однотипные усиления (боевой стиль, Уклонение, скорость, Модификатор урона) не складываются:
+   * действует эффект с большей Интенсивностью, при равенстве — более новый.
+   */
+  _recomputeMagicDerived(target) {
+    const base = target.magicBase;
+    if (!base) return;
+    for (const s of target.styles) {
+      const b = base.styles.find((x) => x.id === s.id);
+      if (b) s.value = b.value;
+    }
+    target.skills.evade = base.evade;
+    target.moveBase = base.moveBase;
+    target.dm = structuredClone(base.dm);
+    const effects = target.magic?.effects ?? [];
+    const winners = {};
+    effects.forEach((e, i) => {
+      const m = e.mods || {};
+      for (const key of ['styleMul', 'evadeMul', 'speed', 'dmSteps']) {
+        if (m[key] === undefined || m[key] === null || m[key] === 0) continue;
+        const prev = winners[key];
+        const inten = Number(e.intensity) || 1;
+        if (!prev || inten > prev.intensity || (inten === prev.intensity && i > prev.index)) winners[key] = { effect: e, intensity: inten, index: i };
+      }
+    });
+    let any = false;
+    const w = (key) => winners[key]?.effect.mods[key];
+    if (winners.styleMul) {
+      any = true;
+      for (const s of target.styles) s.value = Math.max(0, Math.round(s.value * w('styleMul')));
+    }
+    if (winners.evadeMul) {
+      any = true;
+      target.skills.evade = Math.max(0, Math.round((target.skills.evade ?? 0) * w('evadeMul')));
+    }
+    if (winners.speed) {
+      any = true;
+      target.moveBase = Math.max(1, target.moveBase + w('speed'));
+    }
+    if (winners.dmSteps) {
+      any = true;
+      target.dm = shiftDamageModifier(target.dm, w('dmSteps'));
+    }
+    if (!any) delete target.magicBase;
+  }
+
+  /** Подготавливает базовые значения перед добавлением усиления; пересчёт выполнит _addMagicEffect. */
   _applyMagicMods(target, mods) {
-    const rb = {};
-    if (mods.styleMul) {
-      rb.styles = target.styles.map((s) => ({ id: s.id, value: s.value }));
-      for (const s of target.styles) s.value = Math.max(0, Math.round(s.value * mods.styleMul));
-    }
-    if (mods.evadeMul) {
-      rb.evade = target.skills.evade ?? 0;
-      target.skills.evade = Math.max(0, Math.round((target.skills.evade ?? 0) * mods.evadeMul));
-    }
-    if (mods.speed) {
-      rb.moveBase = target.moveBase;
-      target.moveBase = Math.max(1, target.moveBase + mods.speed);
-    }
-    if (mods.dmSteps) {
-      rb.dm = structuredClone(target.dm);
-      target.dm = shiftDamageModifier(target.dm, mods.dmSteps);
-    }
-    return rb;
+    if (mods.styleMul || mods.evadeMul || mods.speed || mods.dmSteps) this._ensureMagicBase(target);
+    return {};
   }
 
   _undoMagicEffect(owner, effect) {
@@ -710,6 +756,7 @@ export class Battle {
     if (effect.sourceId !== actor.uid) throw new BattleError('Снять чужую магию может только её источник (или рассеять её своим действием).');
     this._undoMagicEffect(owner, effect);
     owner.magic.effects.splice(idx, 1);
+    this._recomputeMagicDerived(owner);
     this._log({
       type: 'magic',
       tone: 'gold',
@@ -765,13 +812,16 @@ export class Battle {
     }
     if (!owner) throw new BattleError('Активный магический эффект не найден.');
     const eff = owner.magic.effects[idx];
+    if (eff.school === 'mysticism') throw new BattleError('Мистицизм не рассеивается магией: талант держится внутренней силой мистика.');
     if (eff.sourceId === actor.uid) throw new BattleError('Это ваша магия — её можно снять свободным действием.');
     const aSkill = this._bestMagicSkill(actor);
     if (aSkill <= 0) throw new BattleError('Чтобы рассеять чужую магию, нужен хотя бы один магический навык.');
     const src = this.actor(eff.sourceId);
     const dSkill = Math.max(10, src ? this._bestMagicSkill(src) : 25);
-    const aCheck = checkSkill(aSkill, this.rng, { grade: this._baseConditionGrade(actor, { ranged: false }) });
-    const dCheck = checkSkill(dSkill, this.rng, { grade: src ? this._baseConditionGrade(src, { ranged: false }) : 0 });
+    const { attacker: aCheck, defender: dCheck, over100: dispelOver } = opposedCheck(aSkill, dSkill, this.rng, {
+      attGrade: this._baseConditionGrade(actor, { ranged: false }),
+      defGrade: src ? this._baseConditionGrade(src, { ranged: false }) : 0,
+    });
     const success = opposedWinner(aCheck, dCheck, 'b') === 'a';
     this._spendAP(actor, 1);
     this._clearFlurryFor(actor);
@@ -779,13 +829,14 @@ export class Battle {
     if (success) {
       this._undoMagicEffect(owner, eff);
       owner.magic.effects.splice(idx, 1);
+      this._recomputeMagicDerived(owner);
       text = `${actor.name} рассеивает «${eff.name}» на ${owner.name}.`;
     } else {
       text = `${actor.name} пытается рассеять «${eff.name}» на ${owner.name}, но источник удерживает чары.`;
     }
     this._log({
       type: 'magic', tone: success ? 'gold' : 'muted', actorId: actor.uid, title: `Рассеяние магии: ${eff.name}`,
-      text: `${text} Встречный бросок: ${aCheck.roll} (${aCheck.tierLabel}) против ${dCheck.roll} (${dCheck.tierLabel}).`,
+      text: `${text} Встречный бросок: ${aCheck.roll} (${aCheck.tierLabel}) против ${dCheck.roll} (${dCheck.tierLabel}).${dispelOver ? ` Навык >100%: обоим −${dispelOver}%.` : ''}`,
       rolls: [
         { who: actor.name, side: actor.side, label: 'Рассеяние', roll: aCheck.roll, target: aCheck.skill, tier: aCheck.tier, tierLabel: aCheck.tierLabel },
         { who: src?.name ?? 'источник', side: src?.side ?? actor.side, label: 'Удержание', roll: dCheck.roll, target: dCheck.skill, tier: dCheck.tier, tierLabel: dCheck.tierLabel },
@@ -886,9 +937,11 @@ export class Battle {
     this._assertAP(actor, 1);
     normalizeMagic(actor);
     if (actor.conditions.casting) throw new BattleError('Боец уже занят сотворением другого заклинания.');
+    if (actor.conditions.blockCastTurns > 0) throw new BattleError(`Серьёзное ранение: нельзя начинать заклинания ещё ${actor.conditions.blockCastTurns} ход(ов).`);
     const spell = this._assertSpellKnown(actor, 'folk', spellId, FOLK_SPELLS);
     const skill = actor.magic.skills.folk;
     if (skill <= 0) throw new BattleError('Нет навыка «Народная магия».');
+    if (actor.mp.current < 1) throw new BattleError('Недостаточно MP для народной магии (нужно 1 MP; при критическом успехе — 0).');
     let weapon = null;
     let weaponOwner = actor;
     let target = null;
@@ -907,6 +960,7 @@ export class Battle {
         throw new BattleError('«Огненный клинок» и «Острый клинок» накладываются только на оружие ближнего боя.');
       }
       if (spellId === 'folkFirearrow' && !isRanged && !isThrown) throw new BattleError('«Огненная стрела» — только для стрелкового или метательного оружия.');
+      if (spellId === 'folkSharp' && !isEdgedMeleeWeapon(weapon)) throw new BattleError('«Острый клинок» накладывается только на рубящее или колющее оружие ближнего боя (не щиты, не дробящее и не гибкое).');
       if (spellId === 'folkSharp' && !meleeDie(weapon) && !(weapon.damage || '').includes('d')) throw new BattleError('У этого оружия нет кости урона.');
     } else {
       target = this._magicTarget(actor, targetId, {
@@ -932,14 +986,22 @@ export class Battle {
     if (!success) {
       text = check.tier === 'fumble' ? 'Критический провал: заклинание не сработало, потрачено 1d3 MP.' : 'Заклинание не сработало (потрачено 1 MP).';
     } else if (weapon) {
+      // Однотипные чары на одном оружии не складываются: новая народная чара той же направленности заменяет прежнюю.
+      const channelSpells = ['folkSharp', 'folkFireblade', 'folkFirearrow'];
+      const existingChannel = (weaponOwner.magic?.effects ?? []).filter((e) => e.school === 'folk' && e.mods?.weaponUid === weapon.uid && channelSpells.includes(e.spellId));
+      for (const e of existingChannel) {
+        const i = weaponOwner.magic.effects.indexOf(e);
+        if (i < 0) continue;
+        this._undoMagicEffect(weaponOwner, e);
+        weaponOwner.magic.effects.splice(i, 1);
+      }
+      if (existingChannel.length) this._recomputeMagicDerived(weaponOwner);
       if (spellId === 'folkSharp') {
         const STEPS = { '1d4': '1d6', '1d6': '1d8', '1d8': '1d10', '1d10': '2d6', '2d6': '2d8', '2d8': '2d10' };
         const m = /^(\d*d\d+)(.*)$/.exec(weapon.damage);
         const next = m ? STEPS[m[1].toLowerCase()] : null;
         if (!next) {
           text = 'Урон уже максимальной ступени — эффект не изменён.';
-        } else if (weapon.sharpened) {
-          text = 'На оружии уже действует «Острый клинок».';
         } else {
           const prevDamage = weapon.damage;
           const wasSharpened = Boolean(weapon.sharpened);
@@ -957,19 +1019,15 @@ export class Battle {
       } else if (spellId === 'folkFireblade' || spellId === 'folkFirearrow') {
         const mode = spellId === 'folkFireblade' ? 'melee' : 'ranged';
         const prevFireBuff = weapon.fireBuff ? structuredClone(weapon.fireBuff) : null;
-        if (prevFireBuff && prevFireBuff.mode === mode) {
-          text = `На ${weapon.name} уже горит огонь (${mode === 'melee' ? 'ближний бой' : 'метание/выстрел'}).`;
-        } else {
-          weapon.fireBuff = { mode };
-          this._addMagicEffect(weaponOwner, {
-            spellId, school: 'folk', name: spell.name, sourceId: actor.uid,
-            mods: { weaponUid: weapon.uid, weaponOwnerId: weaponOwner.uid, fireMode: mode },
-            rollback: { weaponOwnerId: weaponOwner.uid, weaponUid: weapon.uid, prevFireBuff },
-            duration: 'Сцена',
-          });
-          text = `${weapon.name}: +1d3 огненного урона (${mode === 'melee' ? 'ближний бой' : 'выстрелы и броски'}).`;
-          result.fireMode = mode;
-        }
+        weapon.fireBuff = { mode };
+        this._addMagicEffect(weaponOwner, {
+          spellId, school: 'folk', name: spell.name, sourceId: actor.uid,
+          mods: { weaponUid: weapon.uid, weaponOwnerId: weaponOwner.uid, fireMode: mode },
+          rollback: { weaponOwnerId: weaponOwner.uid, weaponUid: weapon.uid, prevFireBuff },
+          duration: 'Сцена',
+        });
+        text = `${weapon.name}: +1d3 огненного урона (${mode === 'melee' ? 'ближний бой' : 'выстрелы и броски'}).`;
+        result.fireMode = mode;
       }
     } else if (spellId === 'folkHeal') {
       const heal = this._magicHealLocation(target, locKey, { fullUpToSerious: false });
@@ -1001,6 +1059,7 @@ export class Battle {
     this._assertAP(actor, 1);
     normalizeMagic(actor);
     if (actor.conditions.casting) throw new BattleError('Боец уже занят сотворением другого заклинания.');
+    if (actor.conditions.blockCastTurns > 0) throw new BattleError(`Серьёзное ранение: нельзя начинать заклинания ещё ${actor.conditions.blockCastTurns} ход(ов).`);
     const spell = this._assertSpellKnown(actor, 'theism', miracleId, MIRACLES);
     const rank = THEISM_RANKS.find((r) => r.id === actor.magic.theismRank) ?? THEISM_RANKS[0];
     const neededLevel = MIRACLE_RANK_COST[spell.rank] ?? 1;
@@ -1010,14 +1069,33 @@ export class Battle {
     if (reserve.current < cost) throw new BattleError(`В резерве преданности недостаточно сил: нужно ${cost} MP, осталось ${reserve.current}.`);
     const int = Math.max(1, Math.floor(actor.magic.skills.devotion / 10));
     let target = null;
-    if (spell.target === 'selfOrAlly') target = this._magicTarget(actor, targetId, { allyOnly: true, maxRange: spell.maxRange ?? Infinity });
-    else if (spell.target === 'enemy') target = this._magicTarget(actor, targetId, { enemyOnly: true, maxRange: 10 * actor.stats.pow });
+    const miracleRange = spell.rangeFormula === '10 × INT' ? 10 * int : (spell.maxRange ?? 1.05);
+    if (spell.target === 'selfOrAlly') target = this._magicTarget(actor, targetId, { allyOnly: true, maxRange: miracleRange });
+    else if (spell.target === 'enemy') target = this._magicTarget(actor, targetId, { enemyOnly: true, maxRange: miracleRange });
     else target = actor;
     if (spell.target === 'enemy' && isOut(target)) throw new BattleError('Цель уже выведена из боя.');
     if (spell.needsLocation && (!locKey || target.hp[locKey] === undefined)) throw new BattleError('Укажите локацию для исцеления.');
     if (spell.needsLocation && target.hp[locKey] >= target.maxHp[locKey]) throw new BattleError('Эта локация не ранена.');
-    // Бросок Воззвания.
-    const check = checkSkill(actor.magic.skills.exhortation, this.rng, { grade: this._baseConditionGrade(actor, { ranged: false }) });
+    // Бросок Воззвания. Молния — встречная проверка против Уклонения, поэтому >100% учитывается сразу у обоих.
+    const exhortSkill = actor.magic.skills.exhortation;
+    const exhortGrade = this._baseConditionGrade(actor, { ranged: false });
+    let check;
+    let lightningDodge = null;
+    let lightningAutoFail = false;
+    let lightningOpp = null;
+    if (miracleId === 'miracleLightning') {
+      lightningAutoFail = target.ap.current <= 0 || target.conditions.surprised || target.conditions.grappledBy || target.conditions.entangled;
+      if (lightningAutoFail) {
+        check = checkSkill(exhortSkill, this.rng, { grade: exhortGrade });
+      } else {
+        const dGrade = this._baseConditionGrade(target, { ranged: false });
+        lightningOpp = opposedCheck(exhortSkill, target.skills.evade ?? 0, this.rng, { attGrade: exhortGrade, defGrade: dGrade });
+        check = lightningOpp.attacker;
+        lightningDodge = lightningOpp.defender;
+      }
+    } else {
+      check = checkSkill(exhortSkill, this.rng, { grade: exhortGrade });
+    }
     const success = check.tierNum >= 2;
     let paid = 0;
     if (check.tier === 'crit') paid = 0;
@@ -1035,33 +1113,29 @@ export class Battle {
       this._log({ type: 'magic', tone: 'moss', actorId: target.uid, title: `Исцеление раны: ${target.name}`, text: text });
     } else if (miracleId === 'miracleShield') {
       this._applyMagicRemoveBySpell(target, 'theism', 'miracleShield');
-      this._addMagicEffect(target, { spellId: miracleId, school: 'theism', name: 'Щит', sourceId: actor.uid, mods: { armor: int }, duration: 'Минуты', durationMinutes: actor.stats.pow });
+      this._addMagicEffect(target, { spellId: miracleId, school: 'theism', name: 'Щит', sourceId: actor.uid, mods: { armor: int }, duration: 'Минуты', durationMinutes: int, intensity: int });
       text = `${target.name}: магическая броня ${int} AP во всех локациях (не складывается с обычной, действует наибольшая).`;
       this._log({ type: 'magic', tone: 'gold', actorId: target.uid, title: `Щит: ${target.name}`, text });
     } else if (miracleId === 'miracleTrueshot') {
       this._applyMagicRemoveBySpell(target, 'theism', 'miracleTrueshot');
-      this._addMagicEffect(target, { spellId: miracleId, school: 'theism', name: 'Меткий выстрел', sourceId: actor.uid, mods: { trueshot: true }, duration: 'Минуты', durationMinutes: actor.stats.pow });
+      this._addMagicEffect(target, { spellId: miracleId, school: 'theism', name: 'Меткий выстрел', sourceId: actor.uid, mods: { trueshot: true }, duration: 'Минуты', durationMinutes: int, intensity: int });
       text = `${target.name}: провалы дистанционных атак считаются успехом (кроме крит. провалов).`;
       this._log({ type: 'magic', tone: 'gold', actorId: target.uid, title: `Меткий выстрел: ${target.name}`, text });
     } else if (miracleId === 'miracleSpiritBlock') {
       const ward = Math.ceil(int / 2);
       this._applyMagicRemoveBySpell(target, 'theism', 'miracleSpiritBlock');
-      this._addMagicEffect(target, { spellId: miracleId, school: 'theism', name: 'Духовный блок', sourceId: actor.uid, mods: { wardSpirits: ward }, duration: 'Минуты', durationMinutes: actor.stats.pow });
+      this._addMagicEffect(target, { spellId: miracleId, school: 'theism', name: 'Духовный блок', sourceId: actor.uid, mods: { wardSpirits: ward }, duration: 'Минуты', durationMinutes: int, intensity: int });
       text = `${target.name}: защита от враждебных духов с Интенсивностью до ${ward}.`;
       this._log({ type: 'magic', tone: 'gold', actorId: target.uid, title: `Духовный блок: ${target.name}`, text });
     } else if (miracleId === 'miracleLightning') {
       // Уклонение: цель тратит 1 ОД; без ОД, в захвате или врасплох — автопровал.
-      let dodge = null;
-      let autoFail = false;
-      if (target.ap.current <= 0 || target.conditions.surprised || target.conditions.grappledBy || target.conditions.entangled) autoFail = true;
-      else {
-        this._spendAP(target, 1);
-        dodge = checkSkill(target.skills.evade ?? 0, this.rng, { grade: this._baseConditionGrade(target, { ranged: false }) });
-      }
+      const dodge = lightningDodge;
+      const autoFail = lightningAutoFail;
+      if (!autoFail && dodge) this._spendAP(target, 1);
       const evaded = !autoFail && dodge && opposedWinner(check, dodge, 'b') !== 'a';
       result.dodge = dodge; result.autoFail = autoFail; result.evaded = Boolean(evaded);
       if (evaded) {
-        text = `${target.name} уклоняется от разряда (броски ${check.roll} против ${dodge.roll}) — урона нет.`;
+        text = `${target.name} уклоняется от разряда (броски ${check.roll} против ${dodge.roll}) — урона нет.${lightningOpp?.over100 ? ` Навык >100%: обоим −${lightningOpp.over100}%.` : ''}`;
         this._log({ type: 'check', tone: 'steel', actorId: target.uid, title: `Уклонение от Молнии: ${target.name}`, text: `Бросок ${dodge.roll} против ${dodge.skill}% (${dodge.tierLabel}) против Воззвания ${check.roll} (${check.tierLabel}). Уклонение удалось.` });
       } else {
         const diceCount = Math.max(1, Math.floor(int / 2));
@@ -1093,6 +1167,7 @@ export class Battle {
       else keep.push(e);
     }
     target.magic.effects = keep;
+    this._recomputeMagicDerived(target);
   }
 
   // ── Мистицизм ──
@@ -1102,6 +1177,7 @@ export class Battle {
     this._assertAP(actor, 1);
     normalizeMagic(actor);
     if (actor.conditions.casting) throw new BattleError('Боец уже занят сотворением другого заклинания.');
+    if (actor.conditions.blockCastTurns > 0) throw new BattleError(`Серьёзное ранение: нельзя начинать заклинания ещё ${actor.conditions.blockCastTurns} ход(ов).`);
     const talent = this._assertSpellKnown(actor, 'mysticism', talentId, MYSTIC_TALENTS);
     const m = actor.magic;
     const skill = m.skills.mysticism;
@@ -1134,13 +1210,13 @@ export class Battle {
       else if (talentId === 'mysticSpeed') mods.speed = 2 * intensity;
       else if (talentId === 'mysticArrows') mods.deflect = true;
       else if (talentId === 'mysticPain') mods.pain = true;
+      const prevDmLabel = actor.dm.label;
       const rb = this._applyMagicMods(actor, mods);
-      const effect = this._addMagicEffect(actor, {
-        spellId: talentId, school: 'mysticism', name: talent.name, sourceId: actor.uid, mods, rollback: rb, duration: 'Поддерживается',
+      this._addMagicEffect(actor, {
+        spellId: talentId, school: 'mysticism', name: talent.name, sourceId: actor.uid, mods, rollback: rb, duration: 'Поддерживается', intensity,
       });
-      effect.intensity = intensity;
       if (talentId === 'mysticStyle') text = `Боевые стили усилены: ${actor.styles.map((s) => `${s.name} ${s.value}%`).join(', ')}.`;
-      else if (talentId === 'mysticDamage') text = `Модификатор урона: ${rb.dm.label} → ${actor.dm.label}.`;
+      else if (talentId === 'mysticDamage') text = `Модификатор урона: ${prevDmLabel} → ${actor.dm.label}.`;
       else if (talentId === 'mysticSpeed') text = `Скорость движения +${2 * intensity} м (теперь ${actor.moveBase} м).`;
       else if (talentId === 'mysticArrows') text = 'Мистик может парировать снаряды любым оружием и голыми руками.';
       else if (talentId === 'mysticPain') text = 'Проверки Выносливости при травмах — автоматический успех.';
@@ -1160,6 +1236,7 @@ export class Battle {
     this._assertAP(actor, 1);
     normalizeMagic(actor);
     const beforeCast = actor.conditions.casting;
+    if (!resume && actor.conditions.blockCastTurns > 0) throw new BattleError(`Серьёзное ранение: нельзя начинать заклинания ещё ${actor.conditions.blockCastTurns} ход(ов).`);
     if (resume) {
       if (!beforeCast || beforeCast.kind !== 'sorcery') throw new BattleError('Нет начатого заклинания колдовства.');
       if (beforeCast.spellId !== spellId) throw new BattleError('Продолжить можно только то заклинание, которое уже готовится.');
@@ -1187,7 +1264,7 @@ export class Battle {
       clean[key] = v;
       points += v;
     }
-    const pool = Math.max(0, Math.floor(m.skills.shaping / 10));
+    const pool = Math.max(0, Math.ceil(m.skills.shaping / 10));
     if (points > pool) throw new BattleError(`Пул формирования превышен: ${points} > ${pool} (Формирование ${m.skills.shaping}%).`);
     const cost = 1 + points;
     if (actor.mp.current < cost) throw new BattleError(`Недостаточно MP: нужно ${cost}, осталось ${actor.mp.current}.`);
@@ -1210,7 +1287,17 @@ export class Battle {
       this._completeActiveTurn(actor);
       return { ok: true, success: true, casting: true, turnsLeft: points, cost: 0, spell: spell.name, text };
     }
-    const check = checkSkill(m.skills.invocation, this.rng, { grade: this._baseConditionGrade(actor, { ranged: false }) });
+    const invGrade = this._baseConditionGrade(actor, { ranged: false });
+    let check;
+    let slowOpp = null;
+    if (spellId === 'sorcerySlow') {
+      slowOpp = opposedCheck(m.skills.invocation, target.skills.endurance ?? 0, this.rng, {
+        attGrade: invGrade, defGrade: this._baseConditionGrade(target, { ranged: false }),
+      });
+      check = slowOpp.attacker;
+    } else {
+      check = checkSkill(m.skills.invocation, this.rng, { grade: invGrade });
+    }
     const success = check.tierNum >= 2;
     let paid = cost;
     if (check.tier === 'crit') paid = Math.ceil(cost / 2);
@@ -1227,14 +1314,14 @@ export class Battle {
     } else {
       let resisted = false;
       if (spellId === 'sorcerySlow') {
-        const endCheck = checkSkill(target.skills.endurance ?? 0, this.rng, { grade: this._baseConditionGrade(target, { ranged: false }) });
+        const endCheck = slowOpp.defender;
         result.resistCheck = endCheck;
         resisted = opposedWinner(check, endCheck, 'b') !== 'a';
         result.resisted = resisted;
         this._log({
           type: 'check', tone: resisted ? 'steel' : 'blood', actorId: target.uid,
           title: `Сопротивление Замедлению: ${target.name}`,
-          text: `Выносливость ${endCheck.roll} (${endCheck.tierLabel}) против Призывания ${check.roll} (${check.tierLabel}). ${resisted ? 'Цель сопротивлялась.' : 'Цель замедлена.'}`,
+          text: `Выносливость ${endCheck.roll} (${endCheck.tierLabel}) против Призывания ${check.roll} (${check.tierLabel}). ${resisted ? 'Цель сопротивлялась.' : 'Цель замедлена.'}${slowOpp.over100 ? ` Навык >100%: обоим −${slowOpp.over100}%.` : ''}`,
           rolls: [{ who: target.name, side: target.side, label: 'Выносливость', roll: endCheck.roll, target: endCheck.skill, tier: endCheck.tier, tierLabel: endCheck.tierLabel }],
         });
       }
@@ -1256,6 +1343,7 @@ export class Battle {
           spellId, school: 'sorcery', name, sourceId: actor.uid, mods, rollback: rb,
           duration: `до ${actor.stats.pow * (1 + clean.duration)} мин.`,
           durationMinutes: actor.stats.pow * (1 + clean.duration),
+          intensity,
         });
         if (spellId === 'sorceryResistDamage') text = `${target.name}: магическая броня ${intensity} AP во всех локациях (действует наибольшая из магической и обычной).`;
         else if (spellId === 'sorceryBoostDamage') text = `${target.name}: минимальный урон оружия — ${intensity} (без Модификатора урона).`;
@@ -1278,6 +1366,7 @@ export class Battle {
     this._assertAP(actor, 1);
     normalizeMagic(actor);
     if (actor.conditions.casting) throw new BattleError('Боец уже занят сотворением другого заклинания.');
+    if (actor.conditions.blockCastTurns > 0) throw new BattleError(`Серьёзное ранение: нельзя начинать заклинания ещё ${actor.conditions.blockCastTurns} ход(ов).`);
     const m = actor.magic;
     const spirit = getSpirit(spiritId);
     if (!spirit || !m.spells.spirits.includes(spiritId)) throw new BattleError(`${actor.name} не связан с духом «${spirit?.name ?? spiritId}».`);
@@ -1295,7 +1384,26 @@ export class Battle {
         throw new BattleError(`Цель защищена «Духовным блоком»: дух Интенсивности ${spirit.intensity} не может на неё воздействовать.`);
       }
     }
-    const check = checkSkill(binding, this.rng, { grade: this._baseConditionGrade(actor, { ranged: false }) });
+    const bindingGrade = this._baseConditionGrade(actor, { ranged: false });
+    let check;
+    let preSave = null;
+    let preAutoFail = false;
+    let spiritOpp = null;
+    if (hostile) {
+      const key = ability.resist ?? 'willpower';
+      preAutoFail = key === 'evade' && (target.ap.current <= 0 || target.conditions.surprised || target.conditions.grappledBy || target.conditions.entangled);
+      if (preAutoFail) {
+        check = checkSkill(binding, this.rng, { grade: bindingGrade });
+      } else {
+        spiritOpp = opposedCheck(binding, target.skills[key] ?? 0, this.rng, {
+          attGrade: bindingGrade, defGrade: this._baseConditionGrade(target, { ranged: false }),
+        });
+        check = spiritOpp.attacker;
+        preSave = spiritOpp.defender;
+      }
+    } else {
+      check = checkSkill(binding, this.rng, { grade: bindingGrade });
+    }
     const success = check.tierNum >= 2;
     const broken = check.tier === 'fumble';
     const paid = check.tier === 'crit' ? 0 : 1;
@@ -1313,15 +1421,16 @@ export class Battle {
         for (const key of ['styleMul', 'evadeMul', 'speed', 'armor', 'dmSteps', 'wardSpirits']) {
           if (ability[key] !== undefined) mods[key] = ability[key];
         }
+        const prevDmLabel = target.dm.label;
         this._applyMagicRemoveBySpell(target, 'animism', spiritId);
         const rb = this._applyMagicMods(target, mods);
-        this._addMagicEffect(target, { spellId: spiritId, school: 'animism', name: spirit.name, sourceId: actor.uid, mods, rollback: rb, duration: 'Сцена' });
+        this._addMagicEffect(target, { spellId: spiritId, school: 'animism', name: spirit.name, sourceId: actor.uid, mods, rollback: rb, duration: 'Сцена', intensity: spirit.intensity });
         const parts = [];
         if (mods.styleMul) parts.push(`боевой стиль ×${mods.styleMul}`);
         if (mods.evadeMul) parts.push(`Уклонение ×${mods.evadeMul}`);
         if (mods.speed) parts.push(`скорость ${mods.speed > 0 ? '+' : ''}${mods.speed} м (${target.moveBase} м)`);
         if (mods.armor) parts.push(`магическая броня ${mods.armor} AP`);
-        if (mods.dmSteps) parts.push(`Модификатор урона ${rb.dm.label}`);
+        if (mods.dmSteps) parts.push(`Модификатор урона ${prevDmLabel} → ${target.dm.label}`);
         if (mods.wardSpirits) parts.push(`защита от духов Интенсивностью до ${mods.wardSpirits}`);
         text = `${spirit.name} нисходит на ${target.name}: ${parts.join(', ')}.`;
         this._log({ type: 'magic', tone: 'moss', actorId: target.uid, title: `Дух-хранитель: ${spirit.name}`, text });
@@ -1345,21 +1454,16 @@ export class Battle {
       // Враждебный дух: цель сопротивляется навыком из описания.
       const resistKey = ability.resist ?? 'willpower';
       const label = resistKey === 'evade' ? 'Уклонение' : resistKey === 'endurance' ? 'Выносливость' : 'Сила воли';
-      let save = null;
-      let autoFail = false;
-      if (resistKey === 'evade') {
-        if (target.ap.current <= 0 || target.conditions.surprised || target.conditions.grappledBy || target.conditions.entangled) autoFail = true;
-        else { this._spendAP(target, 1); save = checkSkill(target.skills.evade ?? 0, this.rng, { grade: this._baseConditionGrade(target, { ranged: false }) }); }
-      } else {
-        save = checkSkill(target.skills[resistKey] ?? 0, this.rng, { grade: this._baseConditionGrade(target, { ranged: false }) });
-      }
+      const save = preSave;
+      const autoFail = preAutoFail;
+      if (resistKey === 'evade' && !autoFail && save) this._spendAP(target, 1);
       const resisted = !autoFail && save && opposedWinner(check, save, 'b') !== 'a';
       result.resistCheck = save; result.autoFail = autoFail; result.resisted = Boolean(resisted);
       if (save) {
         this._log({
           type: 'check', tone: resisted ? 'steel' : 'blood', actorId: target.uid,
           title: `${label}: ${target.name}`,
-          text: `${spirit.name}: бросок ${save.roll} против ${save.skill}% (${save.tierLabel}) против Связывания ${check.roll} (${check.tierLabel}). ${resisted ? 'Дух отражён.' : 'Дух преодолел защиту.'}`,
+          text: `${spirit.name}: бросок ${save.roll} против ${save.skill}% (${save.tierLabel}) против Связывания ${check.roll} (${check.tierLabel}). ${resisted ? 'Дух отражён.' : 'Дух преодолел защиту.'}${spiritOpp?.over100 ? ` Навык >100%: обоим −${spiritOpp.over100}%.` : ''}`,
           rolls: [{ who: target.name, side: target.side, label, roll: save.roll, target: save.skill, tier: save.tier, tierLabel: save.tierLabel }],
         });
       }
@@ -1468,7 +1572,7 @@ export class Battle {
     const limits = {
       theismIntensity: theismInt,
       bindingLimit: bindingLimit(m.skills.binding),
-      shapingPool: Math.max(0, Math.floor(m.skills.shaping / 10)),
+      shapingPool: Math.max(0, Math.ceil(m.skills.shaping / 10)),
       sorceryIntensity: invInt,
       mysticMaxIntensity: Math.floor(m.skills.mysticism / 20),
       mysticCapacity: Math.floor(m.skills.meditation / 10),
@@ -1486,6 +1590,7 @@ export class Battle {
           costLabel = '1 MP (крит — 0; крит. провал — 1d3)';
           if (!known) reason = 'Не изучено';
           else if (m.skills.folk <= 0) reason = 'Нет навыка «Народная магия»';
+          else if (actor.mp.current < 1) reason = 'Недостаточно MP';
         } else if (school === 'theism') {
           const c = MIRACLE_RANK_COST[spell.rank] ?? 1;
           costLabel = `${c} MP из резерва преданности`;
@@ -1764,16 +1869,35 @@ export class Battle {
     return { ok: true, mounted: false };
   }
 
+  _snapshotTurnConditions(actor) {
+    const c = actor.conditions;
+    actor.turnStart = {
+      blockAttackTurns: c.blockAttackTurns || 0,
+      blockCastTurns: c.blockCastTurns || 0,
+      blockRangedTurns: c.blockRangedTurns || 0,
+      blindedTurns: c.blindedTurns || 0,
+      rootedTurns: c.rootedTurns || 0,
+      stunnedLimbs: { ...(c.stunnedLimbs || {}) },
+    };
+  }
+
   _tickTurnConditions(actor) {
     const c = actor.conditions;
-    if (c.blockAttackTurns > 0) c.blockAttackTurns = Math.max(0, c.blockAttackTurns - 1);
-    if (c.blockRangedTurns > 0) c.blockRangedTurns = Math.max(0, c.blockRangedTurns - 1);
-    if (c.blindedTurns > 0) c.blindedTurns = Math.max(0, c.blindedTurns - 1);
-    if (c.rootedTurns > 0) c.rootedTurns = Math.max(0, c.rootedTurns - 1);
+    // Состояния, наложенные на бойца в его же текущий ход (например, «Ослепить» или «Выманить на перерастяжку»),
+    // должны действовать до конца его следующего хода, а не сгорать сразу при завершении этого.
+    const start = actor.turnStart ?? null;
+    const unchanged = (key) => !start || start[key] === c[key];
+    if (c.blockAttackTurns > 0 && unchanged('blockAttackTurns')) c.blockAttackTurns = Math.max(0, c.blockAttackTurns - 1);
+    if (c.blockCastTurns > 0 && unchanged('blockCastTurns')) c.blockCastTurns = Math.max(0, c.blockCastTurns - 1);
+    if (c.blockRangedTurns > 0 && unchanged('blockRangedTurns')) c.blockRangedTurns = Math.max(0, c.blockRangedTurns - 1);
+    if (c.blindedTurns > 0 && unchanged('blindedTurns')) c.blindedTurns = Math.max(0, c.blindedTurns - 1);
+    if (c.rootedTurns > 0 && unchanged('rootedTurns')) c.rootedTurns = Math.max(0, c.rootedTurns - 1);
     for (const [loc, turns] of Object.entries(c.stunnedLimbs || {})) {
+      if (start && start.stunnedLimbs?.[loc] !== turns) continue;
       if (turns <= 1) delete c.stunnedLimbs[loc];
       else c.stunnedLimbs[loc] = turns - 1;
     }
+    actor.turnStart = null;
   }
 
   _completeActiveTurn(actor) {
@@ -2015,6 +2139,18 @@ export class Battle {
 
   _meleeGradeDetails(attacker) {
     return { grade: this._baseConditionGrade(attacker, { ranged: false }) };
+  }
+
+  /**
+   * Встречный бросок, в котором одна сторона уже бросила (например, в основном обмене):
+   * пересчитывает штраф навыка >100% для обоих и возвращает { attacker: существующая сторона, defender: новая сторона }.
+   */
+  _opposedRecheck(existing, next) {
+    return opposedCheck(existing.baseSkill ?? existing.skill ?? 0, next.skill ?? 0, this.rng, {
+      attGrade: existing.grade ?? 0,
+      defGrade: next.grade ?? 0,
+      attFixedRoll: existing.roll,
+    });
   }
 
   _skillWithCondition(value, grade) {
@@ -2445,12 +2581,15 @@ export class Battle {
     } else {
       attackGrade = this._meleeGradeDetails(attacker).grade;
     }
+    // «Меткий выстрел»: действует, пока цель в пределах дальности чуда (10 × Интенсивность) и оружия.
+    const trueshotFx = isRanged ? this._magicEffects(attacker).find((e) => e.mods?.trueshot) : null;
+    const trueshotActive = Boolean(trueshotFx) && dist <= 10 * (trueshotFx.intensity ?? 1) + 0.05;
     // Укрытие цели и стрельба в толпу (только для дистанционных/метательных атак).
     const cover = isRanged && profileInfo.mode !== 'weapon' ? this._coverAgainst(attacker, target) : { level: 'none', ap: 0, key: null };
-    if (isRanged && cover.level === 'full') attackGrade -= 1;
+    if (isRanged && cover.level === 'full' && !trueshotActive) attackGrade -= 1;
     const crowd = isRanged && profileInfo.mode !== 'weapon' ? this._crowdInfo(attacker, target) : { penalty: 0, bystanders: [] };
-    if (crowd.penalty) attackGrade -= crowd.penalty;
-    const gradeWithoutCrowd = attackGrade + crowd.penalty;
+    if (crowd.penalty && !trueshotActive) attackGrade -= crowd.penalty;
+    const gradeWithoutCrowd = attackGrade + (trueshotActive ? 0 : crowd.penalty);
     if (isRanged && attackGrade <= -4) throw new BattleError(`Атака невозможна: слишком большая сложность (${cover.level === 'full' ? 'цель в полном укрытии, ' : ''}${crowd.penalty ? 'стрельба в толпу, ' : ''}итог «Безнадёжно»).`);
 
     let defenseSpec = { type: defense?.type ?? 'none', weaponUid: defense?.weaponUid ?? null };
@@ -2509,7 +2648,7 @@ export class Battle {
       }));
     }
     let trueshotApplied = false;
-    if (isRanged && attackerCheck.tier === 'fail' && !isOut(attacker) && this._hasMagicMod(attacker, 'trueshot')) {
+    if (isRanged && attackerCheck.tier === 'fail' && !isOut(attacker) && trueshotActive) {
       // «Меткий выстрел»: провалившийся бросок дистанционной атаки считается обычным успехом; крит. провал не исправляется.
       attackerCheck.tier = 'success';
       attackerCheck.tierNum = TIER.success.num;
@@ -2692,7 +2831,8 @@ export class Battle {
     const parry = target.weapons.find((w) => w.uid === exchange.defense.weaponUid);
     const attackerWeapon = attacker.weapons.find((w) => w.uid === exchange.weaponUid);
     if (!parry || !attackerWeapon) return 0;
-    return clamp(attackerWeapon.size - parry.size, -4, 2);
+    // Защитник обезоруживает парирующим оружием: чем крупнее оно относительно оружия атакующего, тем легче.
+    return clamp(parry.size - attackerWeapon.size, -4, 2);
   }
 
   _effectiveReload(weapon) {
@@ -3111,20 +3251,18 @@ export class Battle {
       return res;
     }
 
-    const endurance = () => {
-      const grade = Math.min(fatigueGrade(target.fatigue), 0);
-      return checkSkill(target.skills.endurance ?? 0, this.rng, { grade });
-    };
     const compareEndurance = (check) => {
       if (forceFail || !attackerCheck) return { resisted: false, check };
-      const end = endurance();
-      const resisted = end.tierNum > attackerCheck.tierNum || (end.tierNum === attackerCheck.tierNum && end.roll > attackerCheck.roll);
+      const grade = Math.min(fatigueGrade(target.fatigue), 0);
+      const opp = this._opposedRecheck(attackerCheck, { skill: target.skills.endurance ?? 0, grade });
+      const end = opp.defender;
+      const resisted = opposedWinner(opp.attacker, end, 'a') === 'b';
       this._log({
         type: 'check',
         tone: resisted ? 'steel' : 'blood',
         actorId: target.uid,
         title: `Выносливость: ${target.name}`,
-        text: `Бросок ${end.roll} против ${end.skill}% — ${end.tierLabel}. ${resisted ? 'Сопротивление удалось.' : 'Сопротивление провалено.'}${forceFail ? ' (Принудить к провалу)' : ''}`,
+        text: `Бросок ${end.roll} против ${end.skill}% — ${end.tierLabel} (встречный против ${opp.attacker.roll}, ${opp.attacker.tierLabel}). ${resisted ? 'Сопротивление удалось.' : 'Сопротивление провалено.'}${opp.over100 ? ` Навык >100%: обоим −${opp.over100}%.` : ''}`,
         rolls: [{ who: target.name, side: target.side, label: 'Выносливость', roll: end.roll, target: end.skill, tier: end.tier, tierLabel: end.tierLabel }],
       });
       return { resisted, check: end };
@@ -3187,12 +3325,13 @@ export class Battle {
       this.state.stats.wounds += 1;
       const turns = d3(this.rng);
       target.conditions.blockAttackTurns = Math.max(target.conditions.blockAttackTurns, turns);
+      target.conditions.blockCastTurns = Math.max(target.conditions.blockCastTurns || 0, turns);
       this._log({
         type: 'wound',
         tone: 'blood',
         actorId: target.uid,
         title: `${target.name}: серьёзное ранение (${loc.name})`,
-        text: `Боль и оглушение: ${turns} ход(а) нельзя атаковать (защищаться можно).`,
+        text: `Боль и оглушение: ${turns} ход(а) нельзя атаковать и начинать заклинания (защищаться можно).`,
       });
       if (loc.type === 'limb') {
         const { resisted } = compareEndurance(attackerCheck);
@@ -3273,14 +3412,15 @@ export class Battle {
       return { ok: true, check: null, auto: true, pain: true };
     }
     const grade = clamp(Math.min(fatigueGrade(target.fatigue), 0) + gradeAdjust, -4, 2);
-    const check = checkSkill(target.skills.endurance ?? 0, this.rng, { grade });
-    const ok = check.tierNum > attackerCheck.tierNum || (check.tierNum === attackerCheck.tierNum && check.roll > attackerCheck.roll);
+    const opp = this._opposedRecheck(attackerCheck, { skill: target.skills.endurance ?? 0, grade });
+    const check = opp.defender;
+    const ok = opposedWinner(opp.attacker, check, 'a') === 'b';
     this._log({
       type: 'check',
       tone: ok ? 'steel' : 'blood',
       actorId: target.uid,
       title: `Выносливость: ${target.name}`,
-      text: `${reason ? `${reason}. ` : ''}Бросок ${check.roll} против ${check.skill}% (${check.tierLabel}) против ${attackerCheck.roll} (${attackerCheck.tierLabel}). ${ok ? 'Сопротивление удалось.' : 'Сопротивление провалено.'}`,
+      text: `${reason ? `${reason}. ` : ''}Бросок ${check.roll} против ${check.skill}% (${check.tierLabel}) против ${opp.attacker.roll} (${opp.attacker.tierLabel}). ${ok ? 'Сопротивление удалось.' : 'Сопротивление провалено.'}${opp.over100 ? ` Навык >100%: обоим −${opp.over100}%.` : ''}`,
       rolls: [{ who: target.name, side: target.side, label: 'Выносливость', roll: check.roll, target: check.skill, tier: check.tier, tierLabel: check.tierLabel }],
     });
     return { ok, check };
@@ -3289,14 +3429,15 @@ export class Battle {
   _resolveWillpowerAgainstCheck(target, attackerCheck, { forceFail = false, reason = '' } = {}) {
     if (forceFail) return { ok: false, autoFail: true, check: null };
     const grade = Math.min(fatigueGrade(target.fatigue), 0);
-    const check = checkSkill(target.skills.willpower ?? 0, this.rng, { grade });
-    const ok = check.tierNum > attackerCheck.tierNum || (check.tierNum === attackerCheck.tierNum && check.roll > attackerCheck.roll);
+    const opp = this._opposedRecheck(attackerCheck, { skill: target.skills.willpower ?? 0, grade });
+    const check = opp.defender;
+    const ok = opposedWinner(opp.attacker, check, 'a') === 'b';
     this._log({
       type: 'check',
       tone: ok ? 'steel' : 'blood',
       actorId: target.uid,
       title: `Сила воли: ${target.name}`,
-      text: `${reason ? `${reason}. ` : ''}Бросок ${check.roll} против ${check.skill}% (${check.tierLabel}) против ${attackerCheck.roll} (${attackerCheck.tierLabel}). ${ok ? 'Воля выдержала.' : 'Цель сдаётся.'}`,
+      text: `${reason ? `${reason}. ` : ''}Бросок ${check.roll} против ${check.skill}% (${check.tierLabel}) против ${opp.attacker.roll} (${opp.attacker.tierLabel}). ${ok ? 'Воля выдержала.' : 'Цель сдаётся.'}${opp.over100 ? ` Навык >100%: обоим −${opp.over100}%.` : ''}`,
       rolls: [{ who: target.name, side: target.side, label: 'Сила воли', roll: check.roll, target: check.skill, tier: check.tier, tierLabel: check.tierLabel }],
     });
     return { ok, check };
@@ -3326,12 +3467,13 @@ export class Battle {
       return { ok: false, check: null, autoFail: true };
     }
     const best = this._tripDefenseOption(target);
-    const check = checkSkill(best.base, this.rng, { grade: best.grade });
-    const sourceOk = sourceCheck.tierNum >= 2;
-    const ok = !sourceOk || check.tierNum > sourceCheck.tierNum || (check.tierNum === sourceCheck.tierNum && check.roll > sourceCheck.roll);
+    const opp = this._opposedRecheck(sourceCheck, { skill: best.base, grade: best.grade });
+    const check = opp.defender;
+    const sourceOk = opp.attacker.tierNum >= 2;
+    const ok = !sourceOk || opposedWinner(opp.attacker, check, 'a') === 'b';
     this._log({
       type: 'check', tone: ok ? 'steel' : 'blood', actorId: target.uid, title: `${reason}: ${target.name}`,
-      text: `${best.label} ${check.roll} против ${check.skill}% (${check.tierLabel}) против ${sourceCheck.roll} (${sourceCheck.tierLabel}). ${!sourceOk ? 'Исходный бросок не удался — цель устояла.' : ok ? 'Цель устояла на ногах.' : 'Цель падает ничком!'}`,
+      text: `${best.label} ${check.roll} против ${check.skill}% (${check.tierLabel}) против ${opp.attacker.roll} (${opp.attacker.tierLabel}). ${!sourceOk ? 'Исходный бросок не удался — цель устояла.' : ok ? 'Цель устояла на ногах.' : 'Цель падает ничком!'}${opp.over100 ? ` Навык >100%: обоим −${opp.over100}%.` : ''}`,
       rolls: [{ who: target.name, side: target.side, label: best.label, roll: check.roll, target: check.skill, tier: check.tier, tierLabel: check.tierLabel }],
     });
     return { ok, check, option: best };
@@ -3661,17 +3803,24 @@ export class Battle {
   _applyKnockback(attacker, target, rawDamage, result) {
     if (target.conditions.dead || isOut(target)) return { moved: 0, fell: false };
     let effSiz = this._braceTargetSiz(target);
+    let unseated = false;
     if (target.conditions.mounted && target.mount) {
       const rc = checkSkill(Math.max(0, Number(target.riding) || 0), this.rng, { grade: clamp(Math.min(fatigueGrade(target.fatigue), 0), -4, 2) });
       if (rc.tierNum >= 2) effSiz += target.mount.siz;
+      else {
+        // Провал Верховой езды при Отбрасывании: всадник выбит из седла.
+        target.conditions.mounted = false;
+        target.conditions.prone = true;
+        unseated = true;
+      }
       this._log({
         type: 'check', tone: rc.tierNum >= 2 ? 'steel' : 'muted', actorId: target.uid,
         title: `Верховая езда (Отбрасывание): ${target.name}`,
-        text: `Бросок ${rc.roll} против ${rc.skill}% — ${rc.tierLabel}. ${rc.tierNum >= 2 ? `Всадник удерживает седло: SIZ скакуна ${target.mount.siz} прибавляется к его SIZ при Отбрасывании.` : 'Удержать скакуна не удалось — SIZ скакуна не учитывается.'}`,
+        text: `Бросок ${rc.roll} против ${rc.skill}% — ${rc.tierLabel}. ${rc.tierNum >= 2 ? `Всадник удерживает седло: SIZ скакуна ${target.mount.siz} прибавляется к его SIZ при Отбрасывании.` : 'Удержать скакуна не удалось — всадник выбит из седла и падает ничком.'}`,
         rolls: [{ who: target.name, side: target.side, label: 'Верховая езда', roll: rc.roll, target: rc.skill, tier: rc.tier, tierLabel: rc.tierLabel }],
       });
     }
-    if (rawDamage <= effSiz + 1e-6) return { moved: 0, fell: false };
+    if (rawDamage <= effSiz + 1e-6) return { moved: 0, fell: unseated, unseated };
     const distance = Math.ceil((rawDamage - effSiz) / 5);
     const dx = target.pos.x - attacker.pos.x;
     const dy = target.pos.y - attacker.pos.y;
@@ -3694,17 +3843,17 @@ export class Battle {
     const ok = check.tierNum >= 2;
     this._log({
       type: 'check', tone: ok ? 'steel' : 'blood', actorId: target.uid, title: `Отбрасывание: ${target.name}`,
-      text: `Урон ${rawDamage} превысил ${target.conditions.braced ? 'увеличенный упором ' : ''}SIZ ${target.conditions.braced ? `(эфф. ${effSiz.toFixed(1)})` : target.stats.siz} на ${(rawDamage - effSiz).toFixed(1)} → отброшен на ${distance} м${disp.blocked ? ' (путь упёрся в препятствие)' : ''}. ${label}${grade ? ` (${gradeLabel(grade)})` : ''}: ${check.roll} против ${check.skill}% — ${check.tierLabel}. ${ok ? 'Удержался на ногах.' : 'Падает ничком.'}`,
+      text: `Урон ${rawDamage} превысил ${target.conditions.braced ? 'увеличенный упором ' : ''}SIZ ${target.conditions.braced ? `(эфф. ${effSiz.toFixed(1)})` : target.stats.siz} на ${(rawDamage - effSiz).toFixed(1)} → отброшен на ${distance} м${disp.blocked ? ' (путь упёрся в препятствие)' : ''}. ${label}${grade ? ` (${gradeLabel(grade)})` : ''}: ${check.roll} против ${check.skill}% — ${check.tierLabel}. ${ok && !unseated ? 'Удержался на ногах.' : 'Падает ничком.'}`,
       rolls: [{ who: target.name, side: target.side, label, roll: check.roll, target: check.skill, tier: check.tier, tierLabel: check.tierLabel }],
     });
-    if (!ok) {
+    if (unseated || !ok) {
       target.conditions.prone = true; fell = true;
       if (target.conditions.mounted) {
         target.conditions.mounted = false;
         this._log({ type: 'effect', tone: 'blood', actorId: target.uid, title: `Всадник выбит из седла: ${target.name}`, text: `${target.name} падает на землю; скакун больше не несёт его.` });
       }
     }
-    return { moved: disp.moved, fell, distance, blocked: disp.blocked };
+    return { moved: disp.moved, fell, distance, blocked: disp.blocked, unseated };
   }
 
   _applyThroughAndThrough(attacker, primary, result, ex) {
@@ -3851,7 +4000,12 @@ export class Battle {
       result.substituted = true;
       result.substitutedFor = target.uid;
       result.hitLocation = { key: locKey, name: loc?.name ?? locKey, roll: locRoll, chosen: false };
-      result.damage = { raw: dmg.raw, afterHalving: dmg.afterHalving, afterArmor: hpDmg, hpDamage: hpDmg, text: dmg.text, notes: [], weaponRoll: dmg.weaponRoll, dmRoll: dmg.dmRoll };
+      result.damage = {
+        raw: dmg.raw, afterHoldBack: dmg.afterHalving, afterHalving: dmg.afterHalving, afterRange: dmg.afterHalving,
+        afterParry: dmg.afterHalving, afterGuard: dmg.afterHalving, afterCover: dmg.afterHalving, coverAbsorbed: 0,
+        armorAbsorbed: Math.max(0, dmg.afterHalving - hpDmg), afterArmor: hpDmg, hpDamage: hpDmg, text: dmg.text, notes: [],
+        weaponRoll: dmg.weaponRoll, dmRoll: dmg.dmRoll,
+      };
       result.hpDamage = hpDmg;
       result.wound = applied;
       result.targetOut = isOut(newTarget);
@@ -3928,14 +4082,15 @@ export class Battle {
       const useEvade = !(parryWeapon && parryWeapon.kind === 'shield');
       const baseSkill = useEvade ? (attacker.skills.evade ?? 0) : this.styleFor(attacker, weapon).value;
       const grade = Math.min(fatigueGrade(attacker.fatigue), 0);
-      const check = checkSkill(baseSkill, this.rng, { grade });
-      const defended = !forceFailDef && (check.tierNum > ex.defenderCheck.tierNum || (check.tierNum === ex.defenderCheck.tierNum && check.roll > ex.defenderCheck.roll));
+      const opp = this._opposedRecheck(ex.defenderCheck, { skill: baseSkill, grade });
+      const check = opp.defender;
+      const defended = !forceFailDef && opposedWinner(opp.attacker, check, 'a') === 'b';
       this._log({
         type: 'check',
         tone: defended ? 'steel' : 'blood',
         actorId: attacker.uid,
         title: `Ослепление: ${attacker.name}`,
-        text: `${useEvade ? 'Уклонение' : 'Боевой стиль'} ${check.roll} против ${check.skill}% (${check.tierLabel}) против парирования ${ex.defenderCheck.roll} (${ex.defenderCheck.tierLabel}). ${defended ? 'Удалось отвернуться.' : 'Ослеплён!'}`,
+        text: `${useEvade ? 'Уклонение' : 'Боевой стиль'} ${check.roll} против ${check.skill}% (${check.tierLabel}) против парирования ${ex.defenderCheck.roll} (${ex.defenderCheck.tierLabel}). ${defended ? 'Удалось отвернуться.' : 'Ослеплён!'}${opp.over100 ? ` Навык >100%: обоим −${opp.over100}%.` : ''}`,
         rolls: [{ who: attacker.name, side: attacker.side, label: useEvade ? 'Уклонение' : 'Стиль', roll: check.roll, target: check.skill, tier: check.tier, tierLabel: check.tierLabel }],
       });
       if (!defended) {
@@ -3974,14 +4129,15 @@ export class Battle {
       let resisted = false;
       if (!forceFailDef) {
         const style = this.styleFor(attacker, baseWeapon);
-        const check = checkSkill(style.value, this.rng, { grade: resistGrade });
-        resisted = check.tierNum > ex.defenderCheck.tierNum || (check.tierNum === ex.defenderCheck.tierNum && check.roll > ex.defenderCheck.roll);
+        const opp = this._opposedRecheck(ex.defenderCheck, { skill: style.value, grade: resistGrade });
+        const check = opp.defender;
+        resisted = opposedWinner(opp.attacker, check, 'a') === 'b';
         this._log({
           type: 'check',
           tone: resisted ? 'steel' : 'blood',
           actorId: attacker.uid,
           title: `Обезоруживание: ${attacker.name}`,
-          text: `Боевой стиль ${check.roll} против ${check.skill}% (${check.tierLabel}${resistGrade ? `, ${gradeLabel(resistGrade)}` : ''}) против ${ex.defenderCheck.roll} (${ex.defenderCheck.tierLabel}). ${resisted ? 'Оружие удержано.' : 'Оружие выбито!'}`,
+          text: `Боевой стиль ${check.roll} против ${check.skill}% (${check.tierLabel}${resistGrade ? `, ${gradeLabel(resistGrade)}` : ''}) против ${ex.defenderCheck.roll} (${ex.defenderCheck.tierLabel}). ${resisted ? 'Оружие удержано.' : 'Оружие выбито!'}${opp.over100 ? ` Навык >100%: обоим −${opp.over100}%.` : ''}`,
           rolls: [{ who: attacker.name, side: attacker.side, label: 'Стиль', roll: check.roll, target: check.skill, tier: check.tier, tierLabel: check.tierLabel }],
         });
       }
@@ -4055,11 +4211,12 @@ export class Battle {
       if (takenCandidate) {
         if (!forceFailDef) {
           const style = this.styleFor(attacker, takenCandidate);
-          const check = checkSkill(style.value, this.rng, { grade: this._baseConditionGrade(attacker, { ranged: false }) });
-          resisted = check.tierNum > ex.defenderCheck.tierNum || (check.tierNum === ex.defenderCheck.tierNum && check.roll > ex.defenderCheck.roll);
+          const opp = this._opposedRecheck(ex.defenderCheck, { skill: style.value, grade: this._baseConditionGrade(attacker, { ranged: false }) });
+          const check = opp.defender;
+          resisted = opposedWinner(opp.attacker, check, 'a') === 'b';
           this._log({
             type: 'check', tone: resisted ? 'steel' : 'blood', actorId: attacker.uid, title: `Отобрать оружие: ${attacker.name}`,
-            text: `Боевой стиль ${check.roll} против ${check.skill}% (${check.tierLabel}) против броска защиты ${ex.defenderCheck.roll} (${ex.defenderCheck.tierLabel}). ${resisted ? 'Оружие удержано.' : 'Оружие вырвано из рук!'}`,
+            text: `Боевой стиль ${check.roll} против ${check.skill}% (${check.tierLabel}) против броска защиты ${ex.defenderCheck.roll} (${ex.defenderCheck.tierLabel}). ${resisted ? 'Оружие удержано.' : 'Оружие вырвано из рук!'}${opp.over100 ? ` Навык >100%: обоим −${opp.over100}%.` : ''}`,
             rolls: [{ who: attacker.name, side: attacker.side, label: 'Стиль', roll: check.roll, target: check.skill, tier: check.tier, tierLabel: check.tierLabel }],
           });
         }
@@ -4109,14 +4266,15 @@ export class Battle {
         let resisted = false;
         if (!forceFailAtt) {
           const style = this.styleFor(target, disarmWeapon);
-          const check = checkSkill(style.value, this.rng, { grade: resistGrade });
-          resisted = check.tierNum > ex.attackerCheck.tierNum || (check.tierNum === ex.attackerCheck.tierNum && check.roll > ex.attackerCheck.roll);
+          const opp = this._opposedRecheck(ex.attackerCheck, { skill: style.value, grade: resistGrade });
+          const check = opp.defender;
+          resisted = opposedWinner(opp.attacker, check, 'a') === 'b';
           this._log({
             type: 'check',
             tone: resisted ? 'steel' : 'blood',
             actorId: target.uid,
             title: `Обезоруживание: ${target.name}`,
-            text: `Боевой стиль ${check.roll} против ${check.skill}% (${check.tierLabel}${resistGrade ? `, ${gradeLabel(resistGrade)}` : ''}) против ${ex.attackerCheck.roll} (${ex.attackerCheck.tierLabel}). ${resisted ? 'Оружие удержано.' : 'Оружие выбито!'}`,
+            text: `Боевой стиль ${check.roll} против ${check.skill}% (${check.tierLabel}${resistGrade ? `, ${gradeLabel(resistGrade)}` : ''}) против ${ex.attackerCheck.roll} (${ex.attackerCheck.tierLabel}). ${resisted ? 'Оружие удержано.' : 'Оружие выбито!'}${opp.over100 ? ` Навык >100%: обоим −${opp.over100}%.` : ''}`,
             rolls: [{ who: target.name, side: target.side, label: 'Стиль', roll: check.roll, target: check.skill, tier: check.tier, tierLabel: check.tierLabel }],
           });
         }
@@ -4170,11 +4328,12 @@ export class Battle {
         let resisted = false;
         if (!forceFailAtt) {
           const style = this.styleFor(target, takeTarget);
-          const check = checkSkill(style.value, this.rng, { grade: this._baseConditionGrade(target, { ranged: false }) });
-          resisted = check.tierNum > ex.attackerCheck.tierNum || (check.tierNum === ex.attackerCheck.tierNum && check.roll > ex.attackerCheck.roll);
+          const opp = this._opposedRecheck(ex.attackerCheck, { skill: style.value, grade: this._baseConditionGrade(target, { ranged: false }) });
+          const check = opp.defender;
+          resisted = opposedWinner(opp.attacker, check, 'a') === 'b';
           this._log({
             type: 'check', tone: resisted ? 'steel' : 'blood', actorId: target.uid, title: `Отобрать оружие: ${target.name}`,
-            text: `Боевой стиль ${check.roll} против ${check.skill}% (${check.tierLabel}) против броска атаки ${ex.attackerCheck.roll} (${ex.attackerCheck.tierLabel}). ${resisted ? 'Оружие удержано.' : 'Оружие вырвано из рук!'}`,
+            text: `Боевой стиль ${check.roll} против ${check.skill}% (${check.tierLabel}) против броска атаки ${ex.attackerCheck.roll} (${ex.attackerCheck.tierLabel}). ${resisted ? 'Оружие удержано.' : 'Оружие вырвано из рук!'}${opp.over100 ? ` Навык >100%: обоим −${opp.over100}%.` : ''}`,
             rolls: [{ who: target.name, side: target.side, label: 'Стиль', roll: check.roll, target: check.skill, tier: check.tier, tierLabel: check.tierLabel }],
           });
         }
@@ -4383,7 +4542,8 @@ export class Battle {
           const newEffective = Math.max(0, effectiveAp - excess);
           const newWorn = Math.max(0, Math.min(armor.ap, newEffective));
           armor.ap = newWorn;
-          hpDamage = Math.max(0, current - newEffective);
+          // Излишек сверх AP сначала уменьшает саму броню; в ОЗ проходит только то, что осталось после её разрушения.
+          hpDamage = Math.max(0, excess - effectiveAp);
           stages.sunder = { before: armorBefore, after: armor.ap, hpDamage, effectiveBefore: effectiveAp, effectiveAfter: newEffective };
           stages.armorAbsorbed = Math.max(0, current - hpDamage);
           notes.push(`Раскалывание: броня ${armorBefore}${spellAp ? ` (+${spellAp} маг.)` : ''} → ${newEffective} AP${hpDamage > 0 ? `, ${hpDamage} урона прошло в ОЗ` : ', урон ушёл в броню'}`);
@@ -4819,7 +4979,8 @@ export class Battle {
     this._spendAP(actor, 1);
     this._clearFlurryFor(actor);
     const s = this.state;
-    const aCheck = checkSkill(actor.skills.evade ?? 0, this.rng, { grade: this._baseConditionGrade(actor, { ranged: false }) });
+    const aGrade = this._baseConditionGrade(actor, { ranged: false });
+    let aCheck = checkSkill(actor.skills.evade ?? 0, this.rng, { grade: aGrade });
     const rolls = [{ who: actor.name, side: actor.side, label: 'Уклонение (перехитряет)', roll: aCheck.roll, target: aCheck.skill, tier: aCheck.tier, tierLabel: aCheck.tierLabel }];
     const results = [];
     for (const enemy of info.contacts) {
@@ -4827,9 +4988,14 @@ export class Battle {
       let beaten = false;
       if (enemy.ap.current > 0) {
         this._spendAP(enemy, 1);
-        check = checkSkill(enemy.skills.evade ?? 0, this.rng, { grade: this._baseConditionGrade(enemy, { ranged: false }) });
-        // Противник должен превзойти бросок маневрирующего.
-        beaten = check.tierNum > aCheck.tierNum || (check.tierNum === aCheck.tierNum && check.roll > aCheck.roll);
+        // Противник должен превзойти бросок маневрирующего; >100% учитывается у обоих.
+        const opp = opposedCheck(actor.skills.evade ?? 0, enemy.skills.evade ?? 0, this.rng, {
+          attGrade: aGrade, defGrade: this._baseConditionGrade(enemy, { ranged: false }), attFixedRoll: aCheck.roll,
+        });
+        aCheck = opp.attacker;
+        rolls[0] = { who: actor.name, side: actor.side, label: 'Уклонение (перехитряет)', roll: aCheck.roll, target: aCheck.skill, tier: aCheck.tier, tierLabel: aCheck.tierLabel, over100Penalty: opp.over100 };
+        check = opp.defender;
+        beaten = opposedWinner(aCheck, check, 'a') === 'b';
         rolls.push({ who: enemy.name, side: enemy.side, label: 'Уклонение (пытается загнать)', roll: check.roll, target: check.skill, tier: check.tier, tierLabel: check.tierLabel });
       }
       if (beaten) {
@@ -4951,7 +5117,7 @@ export class Battle {
         modes,
         enemyAp: enemy.ap.current,
         canEvadeResist: enemy.ap.current > 0,
-        canCounter: modes.some((m) => m.id === 'close') && enemy.conditions.blockAttackTurns <= 0 && enemyWeapons.length > 0,
+        canCounter: modes.some((m) => m.id === 'close') && enemy.ap.current > 0 && enemy.conditions.blockAttackTurns <= 0 && enemyWeapons.length > 0,
         enemyWeapons,
         canShift,
         shiftReason: canShift ? '' : 'Нельзя сменить дистанцию: боец лежит, без ног или удерживается захватом',
@@ -5056,6 +5222,7 @@ export class Battle {
       const counterWeapon = enemy.weapons.find((w) => w.uid === counterWeaponUid);
       if (!counterWeapon || counterWeapon.kind === 'ranged' || this.weaponUnavailable(enemy, counterWeapon)) throw new BattleError('Выберите подходящее рукопашное оружие для контратаки.');
       this._spendAP(actor, 1);
+      this._spendAP(enemy, 1);
       const ex = this._closingCounterRoll(actor, enemy, counterWeapon);
       return { pendingExchange: true, exchange: ex, mode };
     }
@@ -6083,7 +6250,7 @@ export function restoreBattle(state, rng = Math.random) {
     const defaults = {
       dead: false, unconscious: false, incapacitated: false, prone: false, surrendered: false, fled: false,
       bleeding: false, dying: null, stabilized: false, stunnedLimbs: {}, disabledLimbs: {},
-      blockAttackTurns: 0, blockRangedTurns: 0, blindedTurns: 0, rootedTurns: 0, braced: false,
+      blockAttackTurns: 0, blockCastTurns: 0, blockRangedTurns: 0, blindedTurns: 0, rootedTurns: 0, braced: false,
       grappledBy: null, grappling: null, entangled: null,
       outmaneuveredBy: null, outmaneuveredRound: 0, riposte: null,
       scars: [],
@@ -6094,6 +6261,7 @@ export function restoreBattle(state, rng = Math.random) {
       if (c[k] === undefined) c[k] = typeof v === 'object' && v !== null ? structuredClone(v) : v;
     }
     actor.skills = actor.skills ?? {};
+    if (actor.turnStart === undefined) actor.turnStart = null;
     if (actor.riding === undefined) actor.riding = Number(actor.skills?.riding) || 0;
     if (actor.mountId === undefined) actor.mountId = null;
     if (actor.mount === undefined) actor.mount = actor.mountId && getMount(actor.mountId) ? structuredClone(getMount(actor.mountId)) : null;

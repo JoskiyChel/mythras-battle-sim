@@ -66,13 +66,13 @@ export const FOLK_SPELLS = Object.freeze({
 export const MIRACLES = Object.freeze({
   miracleHealWound: {
     id: 'miracleHealWound', school: 'theism', name: 'Исцеление раны', rank: 'initiate', cost: 1,
-    target: 'selfOrAlly', needsLocation: true,
-    desc: 'Мгновенно. Исцеляет одну локацию до полного ОЗ, если ранение не тяжелее серьёзного. Тяжёлое ранение только стабилизируется (кровотечение и умирание прекращаются, ОЗ не восстанавливаются).',
+    target: 'selfOrAlly', maxRange: 1.05, needsLocation: true,
+    desc: 'Мгновенно, касание (≤ 1 м). Исцеляет одну локацию до полного ОЗ, если ранение не тяжелее серьёзного. Тяжёлое ранение только стабилизируется (кровотечение и умирание прекращаются, ОЗ не восстанавливаются).',
   },
   miracleLightning: {
     id: 'miracleLightning', school: 'theism', name: 'Молния', rank: 'initiate', cost: 1,
-    target: 'enemy', resist: 'evade', rangeFormula: '10 × POW',
-    desc: 'Мгновенно, дальность 10 × POW метров. Цель сопротивляется Уклонением (тратит 1 ОД; без ОД — автопровал). При победе Воззвания наносит 1d6 за каждые 2 очка Интенсивности (минимум 1d6) в случайную локацию. Игнорирует естественную и носимую броню, но не магическую.',
+    target: 'enemy', resist: 'evade', rangeFormula: '10 × INT',
+    desc: 'Мгновенно, дальность 10 × Интенсивность метров. Цель сопротивляется Уклонением (тратит 1 ОД; без ОД — автопровал). При победе Воззвания наносит 1d6 за каждые 2 очка Интенсивности (минимум 1d6) в случайную локацию. Игнорирует естественную и носимую броню, но не магическую.',
   },
   miracleShield: {
     id: 'miracleShield', school: 'theism', name: 'Щит', rank: 'initiate', cost: 1,
@@ -81,8 +81,8 @@ export const MIRACLES = Object.freeze({
   },
   miracleTrueshot: {
     id: 'miracleTrueshot', school: 'theism', name: 'Меткий выстрел', rank: 'initiate', cost: 1,
-    target: 'selfOrAlly', maxRange: 1.05,
-    desc: 'Минуты. Любой провалившийся бросок дистанционной атаки (выстрел или бросок) получателя считается обычным успехом. Критические провалы не исправляются.',
+    target: 'selfOrAlly', rangeFormula: '10 × INT',
+    desc: 'Минуты, дальность 10 × Интенсивность метров. Пока цель в пределах дальности чуда и оружия, провалившийся бросок дистанционной атаки (выстрел или бросок) считается обычным успехом; укрытие и ситуативные штрафы не влияют на бросок. Критические провалы не исправляются. Цель по-прежнему может парировать или уклониться.',
   },
   miracleSpiritBlock: {
     id: 'miracleSpiritBlock', school: 'theism', name: 'Духовный блок', rank: 'initiate', cost: 1,

@@ -552,7 +552,7 @@ test('Длительность магии, рассеяние чужого эф�
   b.rng = dSeq(20);
   assert.equal(b.castMiracle('miracleShield', {}).success, true);
   const shieldEff = v.magic.effects.find((e) => e.spellId === 'miracleShield');
-  assert.equal(shieldEff.expiresRound, b.state.round + 13 * 12, 'Щит действует POW минут (13 × 12 раундов)');
+  assert.equal(shieldEff.expiresRound, b.state.round + 5 * 12, 'Щит действует Интенсивность минут (Преданность 50 → 5 × 12 раундов), а не POW');
   // Истечение срока в начале раунда.
   shieldEff.expiresRound = b.state.round;
   b._beginRound();

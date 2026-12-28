@@ -176,10 +176,9 @@ function apPips(current, max, label = 'ОД') {
 }
 
 function moreItem(action, iconName, title, sub, { disabled = false, danger = false, open = false } = {}) {
-  return `<button class="more-item${danger ? ' more-item--danger' : ''}" type="button" data-turn-action="${action}" ${disabled ? 'disabled' : ''} ${open ? 'data-open="1"' : ''}>
+  return `<button class="more-item${danger ? ' more-item--danger' : ''}" type="button" role="menuitem" data-turn-action="${action}" title="${esc(sub || title)}" ${disabled ? 'disabled' : ''} ${open ? 'data-open="1"' : ''}>
     <span class="more-item-icon">${icon(iconName)}</span>
     <span class="more-item-text"><strong>${esc(title)}</strong>${sub ? `<small>${esc(sub)}</small>` : ''}</span>
-    ${icon('chevron-right', 'more-item-chev')}
   </button>`;
 }
 
@@ -188,23 +187,50 @@ export function moreMenuHtml(battle, actor, st, ui) {
   const guardPreset = actor.guard
     ? st.guardOptions.find((g) => g.weaponUid === actor.guard.weaponUid)?.presets.find((p) => p.id === actor.guard.presetId)
     : null;
-  const items = [];
+  const groups = [
+    { id: 'position', title: 'Стойка и позиция', items: [] },
+    { id: 'magic', title: 'Магия', items: [] },
+    { id: 'combat', title: 'Оружие и приёмы', items: [] },
+    { id: 'turn', title: 'Ход', items: [] },
+  ];
+  const add = (groupId, html) => {
+    const group = groups.find((g) => g.id === groupId);
+    if (group) group.items.push(html);
+  };
+
+  // Стойка и позиция: защита, укрытие, верховая езда, устойчивость.
   if (st.guardOptions.length) {
-    items.push(moreItem('guard', 'shieldHalf', actor.guard ? 'Сменить стойку' : 'Пассивный блок', actor.guard ? `Сейчас: ${guardPreset?.label ?? 'прикрытие установлено'} · бесплатно` : 'Щит или обычное оружие охраняет локации · свободное действие'));
-    if (actor.guard) items.push(moreItem('unguard', 'shield', 'Снять стойку', 'Оружие снова можно использовать для активного парирования'));
+    add('position', moreItem('guard', 'shieldHalf', actor.guard ? 'Сменить стойку' : 'Пассивный блок',
+      actor.guard ? `Сейчас: ${guardPreset?.label ?? 'прикрытие установлено'} · бесплатно` : 'Щит или оружие охраняет локации · бесплатно'));
+    if (actor.guard) add('position', moreItem('unguard', 'shield', 'Снять стойку', 'Оружие снова можно парировать'));
   }
-  items.push(moreItem('crouch', 'shieldHalf', actor.conditions.crouching ? 'Выпрямиться' : 'Присесть', actor.conditions.crouching ? 'Присев за щитом: пассивный блок прикрывает вдвое больше локаций' : 'Свободное действие · присев за щитом, удвоить число локаций пассивного блока'));
+  add('position', moreItem('crouch', 'shieldHalf', actor.conditions.crouching ? 'Выпрямиться' : 'Присесть',
+    actor.conditions.crouching ? 'Бесплатно' : 'Присев, щит прикрывает вдвое больше локаций'));
   const coverInfo = battle.takeCoverInfo(actor.uid);
-  items.push(moreItem('takeCover', 'shield', coverInfo.inCover ? 'Покинуть укрытие' : 'Укрыться', coverInfo.inCover ? 'Свободное действие' : (coverInfo.enabled ? coverInfo.label : coverInfo.reason), { disabled: !coverInfo.enabled || (!coverInfo.inCover && ap < 1) }));
+  add('position', moreItem('takeCover', 'shield', coverInfo.inCover ? 'Покинуть укрытие' : 'Укрыться',
+    coverInfo.inCover ? 'Свободное действие' : (coverInfo.enabled ? 'Занять укрытие рядом · 1 ОД' : coverInfo.reason),
+    { disabled: !coverInfo.enabled || (!coverInfo.inCover && ap < 1) }));
   if (actor.mount) {
     const mi = battle.mountInfo(actor.uid);
-    items.push(moreItem('mount', 'paw', mi.mounted ? `Спешиться (${mi.mountName})` : `Сесть в седло: ${mi.mountName}`, mi.reason || (mi.mounted ? `Скорость ${actor.mount.move} м · 1 ОД` : `Верхом скорость ${actor.mount.move} м · стиль ограничен Верховая езда ${actor.riding}% · 1 ОД`), { disabled: !mi.enabled || (!mi.mounted && ap < 1) }));
+    add('position', moreItem('mount', 'paw', mi.mounted ? `Спешиться (${mi.mountName})` : `Сесть в седло: ${mi.mountName}`,
+      mi.reason || (mi.mounted ? 'Скорость снова пешая · 1 ОД' : `Скорость ${actor.mount.move} м, стиль ограничен Верховая езда ${actor.riding}% · 1 ОД`),
+      { disabled: !mi.enabled || (!mi.mounted && ap < 1) }));
   }
+  add('position', moreItem('brace', 'shield', actor.conditions.braced ? 'Упор уже принят' : 'Упереться',
+    st.braceInfo.enabled ? 'SIZ +50% против Отбрасывания · 1 ОД' : st.braceInfo.reason,
+    { disabled: !st.braceInfo.enabled || ap < 1 }));
+  add('position', moreItem('standUp', 'move', 'Встать на ноги',
+    st.standInfo.enabled ? (st.standInfo.contested ? 'Встречный бросок · 1 ОД' : 'Автоматически · 1 ОД') : st.standInfo.reason,
+    { disabled: !st.standInfo.enabled || ap < 1 }));
+
+  // Магия: воззвания, подготовка чар и снятие эффектов.
   if (actor.conditions.casting) {
     const cast = actor.conditions.casting;
     const castName = cast.spellId ? (ALL_SPELLS[cast.spellId]?.name ?? cast.spellId) : cast.spellId;
-    items.push(moreItem('continueCast', 'sparkle', `Продолжить каст: ${castName}`, `Осталось ходов: ${cast.turnsLeft} · 1 ОД · ранение или движение прервут`, { disabled: ap < 1 || battle.state.activeActor !== actor.uid }));
-    items.push(moreItem('abortCast', 'x', 'Прервать сотворение', 'Добровольно отказаться от каста · бесплатно'));
+    add('magic', moreItem('continueCast', 'sparkle', `Продолжить каст: ${castName}`,
+      `Осталось ходов: ${cast.turnsLeft} · 1 ОД · ранение или движение прервут`,
+      { disabled: ap < 1 || battle.state.activeActor !== actor.uid }));
+    add('magic', moreItem('abortCast', 'x', 'Прервать сотворение', 'Отказаться от каста · бесплатно'));
   }
   const knowsMagic = actor.magic && (
     Object.values(actor.magic.skills || {}).some((v) => v > 0)
@@ -213,40 +239,47 @@ export function moreMenuHtml(battle, actor, st, ui) {
   );
   if (knowsMagic) {
     const effCount = (actor.magic.effects || []).length;
-    items.push(moreItem('magic', 'sparkle', 'Магия', `MP ${actor.mp?.current ?? 0}/${actor.mp?.max ?? 0}${effCount ? ` · активных эффектов: ${effCount}` : ''} · заклинания, духи и снятие чар`));
+    add('magic', moreItem('magic', 'sparkle', 'Магия', `MP ${actor.mp?.current ?? 0}/${actor.mp?.max ?? 0}${effCount ? ` · эффектов: ${effCount}` : ''} · заклинания и духи`));
   }
-  items.push(moreItem('aim', 'target', 'Прицелиться', st.aimInfo.enabled ? 'Следующий выстрел на ступень легче · 1 ОД' : st.aimInfo.reason, { disabled: !st.aimInfo.enabled }));
+
+  // Оружие и приёмы: подготовка, захваты, помощь, специальные действия.
+  add('combat', moreItem('aim', 'target', 'Прицелиться', st.aimInfo.enabled ? 'Следующий выстрел легче · 1 ОД' : st.aimInfo.reason, { disabled: !st.aimInfo.enabled }));
   if (st.flurryInfo.active) {
-    items.push(moreItem('finishFlurry', 'sword', 'Завершить Шквал', `Закончить серию безоружных атак по ${st.flurryInfo.targetName} · бесплатно`));
+    add('combat', moreItem('finishFlurry', 'sword', 'Завершить Шквал', 'Освободить ход · бесплатно'));
   }
-  items.push(moreItem('brace', 'shield', actor.conditions.braced ? 'Упор уже принят' : 'Упереться', st.braceInfo.enabled ? 'SIZ против Отбрасывания +50%, против Толчка ×2 · 1 ОД' : st.braceInfo.reason, { disabled: !st.braceInfo.enabled || ap < 1 }));
   if (st.outmaneuverInfo?.contacts?.length >= 2) {
-    items.push(moreItem('outmaneuver', 'move', 'Перехитрить', st.outmaneuverInfo.enabled ? `Групповой встречный бросок Уклонения против ${st.outmaneuverInfo.contacts.length} врагов · 1 ОД (каждый сопротивляющийся тратит 1 ОД)` : st.outmaneuverInfo.reason, { disabled: !st.outmaneuverInfo.enabled || ap < 1 }));
+    add('combat', moreItem('outmaneuver', 'move', 'Перехитрить',
+      st.outmaneuverInfo.enabled ? `Против ${st.outmaneuverInfo.contacts.length} врагов · 1 ОД` : st.outmaneuverInfo.reason,
+      { disabled: !st.outmaneuverInfo.enabled || ap < 1 }));
   }
-  items.push(moreItem('prepare', 'reload', st.prepInfo.pending.some((p) => p.type === 'extract') ? 'Извлечь / приготовить оружие' : 'Приготовить / перезарядить', st.prepInfo.pending[0]?.label ?? st.prepInfo.reason, { disabled: !st.prepInfo.enabled }));
-  items.push(moreItem('standUp', 'move', 'Встать на ноги', st.standInfo.enabled ? (st.standInfo.contested ? 'Встречный бросок Атлетики/Грубой силы против врага · 1 ОД' : 'Автоматически: врагов в соприкосновении нет · 1 ОД') : st.standInfo.reason, { disabled: !st.standInfo.enabled || ap < 1 }));
+  add('combat', moreItem('prepare', 'reload', st.prepInfo.pending.some((p) => p.type === 'extract') ? 'Извлечь или приготовить оружие' : 'Приготовить или перезарядить',
+    st.prepInfo.pending[0]?.label ?? st.prepInfo.reason, { disabled: !st.prepInfo.enabled }));
   if (st.escapeInfo.enabled) {
-    items.push(moreItem('escape', 'hand', 'Вырваться', `${st.escapeInfo.items[0].label} · 1 ОД`, { disabled: ap < 1 }));
+    add('combat', moreItem('escape', 'hand', 'Вырваться', `${st.escapeInfo.items[0].label} · 1 ОД`, { disabled: ap < 1 }));
   }
   if (st.releaseHoldsInfo.enabled) {
-    items.push(moreItem('releaseHolds', 'hand', 'Отпустить захват', `${st.releaseHoldsInfo.holds[0].label} · бесплатно`, { danger: false }));
+    add('combat', moreItem('releaseHolds', 'hand', 'Отпустить захват', 'Освободить удерживаемое · бесплатно'));
   }
   if (st.grappleDamage?.enabled) {
-    items.push(moreItem('grappleDamage', 'hand', 'Сжать захват', st.grappleDamage.label, { disabled: ap < 1 }));
+    add('combat', moreItem('grappleDamage', 'hand', 'Сжать захват', st.grappleDamage.label, { disabled: ap < 1 }));
   }
   if (st.entangleTrip?.enabled) {
-    items.push(moreItem('entangleTrip', 'swap', 'Рывок опутыванием', `${st.entangleTrip.targets.find((t) => !t.alreadyProne)?.label ?? 'Опрокинуть опутанного'}`, { disabled: ap < 1 }));
+    add('combat', moreItem('entangleTrip', 'swap', 'Рывок опутыванием', `${st.entangleTrip.targets.find((t) => !t.alreadyProne)?.label ?? 'Опрокинуть опутанного'}`, { disabled: ap < 1 }));
   }
-  items.push(moreItem('firstAid', 'bandage', 'Первая помощь', st.firstAidCandidates.length ? `Раненых рядом: ${st.firstAidCandidates.length} · 1 ОД` : 'Нет раненых с кровотечением или тяжёлой раной в пределах 1 м', { disabled: !st.firstAidCandidates.length || ap < 1 }));
-  const htmlMid = items.join('');
-  const turns = [
-    `<div class="more-heading">Реакции и ход</div>`,
-    moreItem('delay', 'hourglass', 'Задержка хода', 'Сохранить ОД для реакций. Неиспользованное ОД сгорит в следующий ход'),
-    moreItem('pass', 'skip', 'Пропустить ход', 'Замешкаться и потратить 1 ОД', { disabled: ap < 1 }),
-    `<div class="more-sep"></div>`,
-    moreItem('surrender', 'hand', 'Сложить оружие', 'Боец сдаётся и выходит из боя', { danger: true }),
-  ].join('');
-  return `<div class="more-heading">Свободные и прочие действия</div>${htmlMid}<div class="more-sep"></div>${turns}`;
+  add('combat', moreItem('firstAid', 'bandage', 'Первая помощь',
+    st.firstAidCandidates.length ? `Целей рядом: ${st.firstAidCandidates.length} · 1 ОД` : 'Нет раненых в пределах 1 м',
+    { disabled: !st.firstAidCandidates.length || ap < 1 }));
+
+  // Ход: реакции, пропуск, сдача.
+  add('turn', moreItem('delay', 'hourglass', 'Задержка хода', 'Сохранить ОД для реакций'));
+  add('turn', moreItem('pass', 'skip', 'Пропустить ход', 'Потратить 1 ОД', { disabled: ap < 1 }));
+  add('turn', moreItem('surrender', 'hand', 'Сложить оружие', 'Сдаться и выйти из боя', { danger: true }));
+
+  const visible = groups.filter((g) => g.items.length > 0);
+  return `<div class="more-groups">${visible.map((g) => `<section class="more-group" data-more-group="${g.id}" role="group" aria-label="${g.title}">
+    <div class="more-group-title">${g.title}</div>
+    <div class="more-group-items">${g.items.join('')}</div>
+  </section>`).join('')}</div>`;
 }
 
 export function turnbarHtml(battle, ui) {
