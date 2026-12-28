@@ -61,6 +61,10 @@ export const MAPS = Object.freeze({
   },
 });
 
+/** Встроенные фоны карт: единственный источник для редактора карт и проверки normalizeCustomMap. */
+export const BUILTIN_MAP_IMAGES = Object.freeze(Object.values(MAPS).map((m) => m.image));
+export const BUILTIN_MAP_BACKGROUNDS = Object.freeze(Object.values(MAPS).map((m) => ({ image: m.image, name: m.name })));
+
 // ─────────────────────────── Пользовательские карты боя ───────────────────────────
 const CUSTOM_MAPS_KEY = 'mythras-blades-custom-maps-v1';
 const MAP_COLS_RANGE = [8, 24];
@@ -85,7 +89,9 @@ export function normalizeCustomMap(input, { keepId = true } = {}) {
   if (!Number.isInteger(rows) || rows < MAP_ROWS_RANGE[0] || rows > MAP_ROWS_RANGE[1]) throw new Error(`Высота карты: целое число от ${MAP_ROWS_RANGE[0]} до ${MAP_ROWS_RANGE[1]} метров.`);
   const image = String(input.image ?? '').trim();
   if (!image) throw new Error('Выберите фон карты или загрузите своё изображение.');
-  if (!/^(assets\/maps\/(stone-circle|old-bridge|forest-lair)\.svg|data:image\/(png|jpeg|webp);base64,)/.test(image)) throw new Error('Фон карты должен быть встроенным фоном или загруженным PNG / JPEG / WebP.');
+  const isBuiltinBackground = BUILTIN_MAP_IMAGES.includes(image);
+  const isUploadedBackground = /^data:image\/(png|jpeg|webp);base64,/.test(image);
+  if (!isBuiltinBackground && !isUploadedBackground) throw new Error('Фон карты должен быть встроенным фоном или загруженным PNG / JPEG / WebP.');
   const rawObstacles = Array.isArray(input.obstacles) ? input.obstacles : [];
   if (rawObstacles.length > MAX_MAP_OBSTACLES) throw new Error(`На карте не может быть больше ${MAX_MAP_OBSTACLES} препятствий.`);
   const obstacles = rawObstacles.map((o, i) => {
@@ -206,6 +212,8 @@ export const SCENARIOS = Object.freeze([
     title: 'Поединок чести',
     subtitle: 'У Круга духов',
     mapId: 'stones',
+    mode: 'tutorial',
+    tutorial: true,
     badge: 'Обучение',
     difficulty: 1,
     players: 1,
@@ -225,6 +233,8 @@ export const SCENARIOS = Object.freeze([
     title: 'Кентавры у брода',
     subtitle: 'Старый мост на границе леса',
     mapId: 'bridge',
+    mode: 'scenario',
+    tutorial: false,
     badge: 'Отряд',
     difficulty: 2,
     players: 3,
@@ -248,6 +258,8 @@ export const SCENARIOS = Object.freeze([
     title: 'Хозяин чащи',
     subtitle: 'Ольшаник за мельницей',
     mapId: 'forest',
+    mode: 'scenario',
+    tutorial: false,
     badge: 'Опасно',
     difficulty: 3,
     players: 3,

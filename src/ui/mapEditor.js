@@ -1,14 +1,10 @@
 // Редактор карт боя: фон, размеры поля в метрах, круглые препятствия и теги местности.
 import {
-  MAPS, createCustomMapId, deleteCustomMap, getCustomMap, getCustomMaps, saveCustomMap,
+  MAPS, BUILTIN_MAP_BACKGROUNDS, createCustomMapId, deleteCustomMap, getCustomMap, getCustomMaps, saveCustomMap,
 } from '../data/scenarios.js';
 import { icon, esc } from './icons.js';
 
-const BG_OPTIONS = [
-  ['assets/maps/stone-circle.svg', 'Круг духов'],
-  ['assets/maps/old-bridge.svg', 'Старый мост'],
-  ['assets/maps/forest-lair.svg', 'Ольшаник'],
-];
+const BG_OPTIONS = BUILTIN_MAP_BACKGROUNDS.map((m) => [m.image, m.name]);
 const COLS_RANGE = [8, 24];
 const ROWS_RANGE = [6, 16];
 const MAX_OBSTACLES = 60;

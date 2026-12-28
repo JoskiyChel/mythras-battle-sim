@@ -51,6 +51,7 @@ import {
   SPIRIT_TYPES,
   THEISM_RANKS,
   MIRACLE_RANK_COST,
+  SPELL_SCHOOLS,
   bindingLimit,
   defaultMagicState,
   devotionReserveMax,
@@ -1581,7 +1582,8 @@ export class Battle {
       mysticActive: activeMystic.length,
     };
     const lists = {};
-    for (const school of ['folk', 'theism', 'mysticism', 'sorcery']) {
+    for (const schoolDesc of SPELL_SCHOOLS) {
+      const school = schoolDesc.id;
       lists[school] = Object.values(SPELL_LISTS[school]).map((spell) => {
         const known = m.spells[school].includes(spell.id);
         let reason = '';
@@ -6174,7 +6176,7 @@ export function createBattleFromScenario(scenarioId, { rng = Math.random, contro
     });
   });
   return Battle.fromActors({
-    mode: scenario.id === 'duel' ? 'tutorial' : 'scenario',
+    mode: scenario.mode ?? (scenario.tutorial ? 'tutorial' : 'scenario'),
     scenarioId: scenario.id,
     title: scenario.title,
     subtitle: scenario.subtitle,
@@ -6182,7 +6184,7 @@ export function createBattleFromScenario(scenarioId, { rng = Math.random, contro
     goal: scenario.goal,
     objectiveSide: scenario.objectiveSide,
     mapId: scenario.mapId,
-    tutorial: scenario.id === 'duel',
+    tutorial: Boolean(scenario.tutorial),
   }, actors, rng);
 }
 

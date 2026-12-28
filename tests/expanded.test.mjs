@@ -2,25 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createBattleFromScenario, createCustomBattle } from '../src/core/battle.js';
 import { makeWeapon } from '../src/data/weapons.js';
-
-function seqRng(values) {
-  let i = 0;
-  const rng = () => values[Math.min(i++, values.length - 1)];
-  rng.calls = () => i;
-  return rng;
-}
-const d100 = (roll) => Math.max(0, Math.min(0.999999, (roll - 1) / 100 + 0.0001));
-const dSeq = (...rolls) => seqRng(rolls.map(d100));
-const fresh = (scenario = 'duel', rng = () => 0.5) => createBattleFromScenario(scenario, { rng });
-function activate(b, uid, ap = 3) {
-  b.state.activeActor = uid;
-  b.state.finished = false;
-  const a = b.actor(uid);
-  a.ap.current = ap;
-  a.actedThisCycle = false;
-  return a;
-}
-const totalHp = (a) => Object.values(a.hp).reduce((s, v) => s + v, 0);
+import { seqRng, d100, dSeq, fresh, activate, totalHp } from './helpers.mjs';
 
 function custom(roster, rng = () => 0.5) {
   return createCustomBattle({ mapId: 'stones', title: 'Тест', roster: roster.map((r, i) => ({ controller: r.side === 'red' ? 'gm' : 'p1', ...r })) }, { rng });

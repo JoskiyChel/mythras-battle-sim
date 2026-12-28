@@ -3,24 +3,7 @@ import assert from 'node:assert/strict';
 import { createBattleFromScenario } from '../src/core/battle.js';
 import { checkSkill } from '../src/core/rules.js';
 import { makeWeapon } from '../src/data/weapons.js';
-
-function seqRng(values) {
-  let i = 0;
-  const rng = () => values[Math.min(i++, values.length - 1)];
-  rng.calls = () => i;
-  return rng;
-}
-const d100 = (roll) => Math.max(0, Math.min(0.999999, (roll - 1) / 100 + 0.0001));
-const dSeq = (...rolls) => seqRng(rolls.map(d100));
-
-function activate(b, uid, ap = 3) {
-  b.state.activeActor = uid;
-  b.state.finished = false;
-  const a = b.actor(uid);
-  a.ap.current = ap;
-  a.actedThisCycle = false;
-  return a;
-}
+import { dSeq, activate } from './helpers.mjs';
 
 test('Раскалывание: урон сверх AP сначала уменьшает броню, а остаток после её обнуления проходит в ОЗ', () => {
   const b = createBattleFromScenario('duel', { rng: dSeq(1) });

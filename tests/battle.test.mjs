@@ -3,20 +3,7 @@ import assert from 'node:assert/strict';
 import { Battle, BattleError, createBattleFromScenario, createCustomBattle } from '../src/core/battle.js';
 import { makeCombatant } from '../src/data/roster.js';
 import { makeWeapon } from '../src/data/weapons.js';
-
-function seqRng(values) {
-  let i = 0;
-  const rng = () => {
-    const v = values[Math.min(i, values.length - 1)];
-    i++;
-    return v;
-  };
-  rng.calls = () => i;
-  return rng;
-}
-
-// rng(), дающий ровно заданный результат d100: roll = floor(r*100)+1.
-const d100 = (roll) => Math.max(0, Math.min(0.999999, (roll - 1) / 100 + 0.0001));
+import { seqRng, d100, dSeq } from './helpers.mjs';
 
 function freshDuel(seed = 7) {
   let x = seed;
@@ -464,8 +451,6 @@ test('Обезоруженное оружие подбирается за два
 });
 
 // ─────────────────────────── Свободное поле, досягаемость и новые правила ───────────────────────────
-
-const dSeq = (...rolls) => seqRng(rolls.map(d100));
 
 function duelAt({ posA = { x: 5.5, y: 5.5 }, posK = { x: 7.5, y: 5.5 }, order = ['anathaim', 'ksenos'], active = 'anathaim' } = {}) {
   const b = createBattleFromScenario('duel', { rng: seqRng([0.5]) });

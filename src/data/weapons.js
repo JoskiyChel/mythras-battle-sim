@@ -1,27 +1,40 @@
 // Оружие, щиты и природные атаки. Характеристики сверены с таблицами правил (стр. 63–66, 226–277).
 
-export const WEAPON_EFFECT_LABELS = Object.freeze({
-  push: 'Толчок',
-  bleed: 'Кровотечение',
-  stun: 'Оглушение локации',
-  sunder: 'Раскалывание',
-  impale: 'Пронзание',
-  entangle: 'Опутывание',
+// Реестр эффектов оружия: id -> метка, короткая метка для тегов и статус реализации.
+// status: 'engine' — эффект исполняется движком; 'narrative' — только описание;
+// 'constraint' — участвует в ограничениях других правил (например, «Острый клинок»).
+export const WEAPON_EFFECT_META = Object.freeze({
+  bleed: Object.freeze({ label: 'Кровотечение', short: 'Кровотечение', status: 'engine' }),
+  impale: Object.freeze({ label: 'Пронзание', short: 'Пронзание', status: 'engine' }),
+  stun: Object.freeze({ label: 'Оглушение локации', short: 'Оглушение', status: 'engine' }),
+  sunder: Object.freeze({ label: 'Раскалывание', short: 'Раскалывание', status: 'engine' }),
+  push: Object.freeze({ label: 'Толчок', short: 'Толчок', status: 'engine' }),
+  entangle: Object.freeze({ label: 'Опутывание', short: 'Опутывание', status: 'engine' }),
 });
 
-export const PROPERTY_LABELS = Object.freeze({
-  rangedParry: 'Парирует снаряды',
-  passive: 'Пассивный блок',
-  brace: 'Упор',
-  thrown: 'Метательное',
-  defensive: 'Защитное',
-  flexible: 'Гибкое',
-  entangling: 'Захватывающее',
-  twoHanded: 'Двуручное',
-  firearm: 'Огнестрельное',
-  siege: 'Осадное',
-  cavalry: 'Верховое (кавалерийское)',
+export const PROPERTY_META = Object.freeze({
+  rangedParry: Object.freeze({ label: 'Парирует снаряды', status: 'engine' }),
+  passive: Object.freeze({ label: 'Пассивный блок', status: 'narrative', note: 'Тег-индикатор: механику пассивного блока задаёт числовое поле passive.' }),
+  brace: Object.freeze({ label: 'Упор', status: 'narrative', note: 'Действие «Упереться» доступно и без этого тега; тег описывает назначение оружия.' }),
+  flexible: Object.freeze({ label: 'Гибкое', status: 'constraint', note: 'Учитывается в isEdgedMeleeWeapon (нельзя «Острый клинок»).' }),
+  entangling: Object.freeze({ label: 'Захватывающее', status: 'constraint', note: 'Учитывается в isEdgedMeleeWeapon; само опутывание задаётся эффектом entangle.' }),
+  twoHanded: Object.freeze({ label: 'Двуручное', status: 'engine', note: 'Используется при определении занятости рук.' }),
+  defensive: Object.freeze({ label: 'Защитное', status: 'narrative', note: 'Пока не влияет на расчёты; зарезервировано под правила защитных свойств.' }),
+  thrown: Object.freeze({ label: 'Метательное', status: 'engine' }),
+  firearm: Object.freeze({ label: 'Огнестрельное', status: 'engine', note: 'Открывает «Свалить врага» и «Обход укрытия».' }),
+  siege: Object.freeze({ label: 'Осадное', status: 'engine', note: 'Открывает «Свалить врага» и «Обход укрытия».' }),
+  cavalry: Object.freeze({ label: 'Верховое (кавалерийское)', status: 'narrative', note: 'Пока не проверяется движком; конный бой использует черту стиля.' }),
 });
+
+export const WEAPON_EFFECT_LABELS = Object.freeze(
+  Object.fromEntries(Object.entries(WEAPON_EFFECT_META).map(([id, m]) => [id, m.label])),
+);
+export const WEAPON_EFFECT_SHORT_LABELS = Object.freeze(
+  Object.fromEntries(Object.entries(WEAPON_EFFECT_META).map(([id, m]) => [id, m.short ?? m.label])),
+);
+export const PROPERTY_LABELS = Object.freeze(
+  Object.fromEntries(Object.entries(PROPERTY_META).map(([id, m]) => [id, m.label])),
+);
 
 export const WEAPONS = Object.freeze({
   shortSpear: {

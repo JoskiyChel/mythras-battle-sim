@@ -7,24 +7,7 @@ import {
   THEISM_RANKS, bindingLimit, devotionReserveMax, getSpirit, spiritIntensity,
 } from '../src/data/magic.js';
 import { shiftDamageModifier } from '../src/core/rules.js';
-
-function seqRng(values) {
-  let i = 0;
-  const rng = () => values[Math.min(i++, values.length - 1)];
-  rng.calls = () => i;
-  return rng;
-}
-const d100 = (roll) => Math.max(0, Math.min(0.999999, (roll - 1) / 100 + 0.0001));
-const dSeq = (...rolls) => seqRng(rolls.map(d100));
-const fresh = (scenario = 'duel', rng = () => 0.5) => createBattleFromScenario(scenario, { rng });
-function activate(b, uid) {
-  b.state.activeActor = uid;
-  b.state.finished = false;
-  const a = b.actor(uid);
-  a.ap.current = 3;
-  a.actedThisCycle = false;
-  return a;
-}
+import { seqRng, d100, dSeq, fresh, activate, totalHp } from './helpers.mjs';
 // Колдовство с изменёнными компонентами готовится несколько ходов: доводим каст до конца.
 function castSorceryFull(b, spellId, opts = {}) {
   const actorId = b.state.activeActor;
@@ -40,7 +23,6 @@ function castSorceryFull(b, spellId, opts = {}) {
   }
   return r;
 }
-const totalHp = (a) => Object.values(a.hp).reduce((s, v) => s + v, 0);
 
 test('Каталог магии: 5 школ по 5 эффектов, 15 типов духов и по 2 духа на каждый тип', () => {
   assert.equal(Object.keys(FOLK_SPELLS).length, 5);

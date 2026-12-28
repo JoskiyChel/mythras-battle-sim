@@ -14,12 +14,19 @@ export const MAGIC_SKILLS = Object.freeze([
 ]);
 
 export const MAGIC_SCHOOLS = Object.freeze([
-  { id: 'folk', name: 'Народная магия', skillIds: ['folk'], icon: 'sparkles', blurb: 'Простые чары, доступные любому обученному. Бросок навыка «Народная магия»: крит — 0 MP, успех — 1 MP, провал — 1 MP без эффекта, крит. провал — 1d3 MP без эффекта.' },
-  { id: 'animism', name: 'Анимизм', skillIds: ['trance', 'binding'], icon: 'ghost', blurb: 'Связывание духов. Предел POW духа = 3 × критический диапазон навыка Связывания (3 × ceil(навык / 10)). Воззвание к связанному духу: 1 ОД, 1 MP (крит — 0), бросок Связывания.' },
-  { id: 'mysticism', name: 'Мистицизм', skillIds: ['mysticism', 'meditation'], icon: 'eye', blurb: 'Внутренние таланты. Бросок Мистицизма: крит — половина стоимости, успех — полная, провал — 1 MP, крит. провал — полная. Сумма активных Интенсивностей ≤ Медитация / 10, активных талантов ≤ POW / 2.' },
-  { id: 'sorcery', name: 'Колдовство', skillIds: ['invocation', 'shaping'], icon: 'book', blurb: 'Гибкие чары. Интенсивность = Призывание / 10, пул формирования = Формирование / 10. Стоимость = 1 MP + очки формирования. Бросок Призывания: крит — половина цены, успех — полная, провал — 0, крит. провал — полная.' },
-  { id: 'theism', name: 'Теизм', skillIds: ['devotion', 'exhortation'], icon: 'sun', blurb: 'Чудеса оплачиваются из резерва преданности (посвящённый — ¼ POW, послушник — ½ POW, жрец — ¾ POW, верховный жрец — POW). Интенсивность = Преданность / 10. Бросок Воззвания: крит — 0 MP, успех — полная цена, провал — 0, крит. провал — 1 MP.' },
+  { id: 'folk', kind: 'spells', name: 'Народная магия', sectionTitle: 'Народная магия', editorTitle: 'Народная магия', editorOrder: 1, uiIcon: 'sparkle', skillIds: ['folk'], icon: 'sparkles', blurb: 'Простые чары, доступные любому обученному. Бросок навыка «Народная магия»: крит — 0 MP, успех — 1 MP, провал — 1 MP без эффекта, крит. провал — 1d3 MP без эффекта.' },
+  { id: 'animism', kind: 'spirits', name: 'Анимизм', sectionTitle: 'Анимизм и духи', editorTitle: null, editorOrder: null, uiIcon: 'eye', skillIds: ['trance', 'binding'], icon: 'ghost', blurb: 'Связывание духов. Предел POW духа = 3 × критический диапазон навыка Связывания (3 × ceil(навык / 10)). Воззвание к связанному духу: 1 ОД, 1 MP (крит — 0), бросок Связывания.' },
+  { id: 'mysticism', kind: 'spells', name: 'Мистицизм', sectionTitle: 'Мистицизм', editorTitle: 'Мистицизм · таланты', editorOrder: 3, uiIcon: 'star', skillIds: ['mysticism', 'meditation'], icon: 'eye', blurb: 'Внутренние таланты. Бросок Мистицизма: крит — половина стоимости, успех — полная, провал — 1 MP, крит. провал — полная. Сумма активных Интенсивностей ≤ Медитация / 10, активных талантов ≤ POW / 2.' },
+  { id: 'sorcery', kind: 'spells', name: 'Колдовство', sectionTitle: 'Колдовство', editorTitle: 'Колдовство', editorOrder: 4, uiIcon: 'book', skillIds: ['invocation', 'shaping'], icon: 'book', blurb: 'Гибкие чары. Интенсивность = Призывание / 10, пул формирования = Формирование / 10. Стоимость = 1 MP + очки формирования. Бросок Призывания: крит — половина цены, успех — полная, провал — 0, крит. провал — полная.' },
+  { id: 'theism', kind: 'spells', name: 'Теизм', sectionTitle: 'Теизм', editorTitle: 'Теизм · чудеса', editorOrder: 2, uiIcon: 'flag', skillIds: ['devotion', 'exhortation'], icon: 'sun', blurb: 'Чудеса оплачиваются из резерва преданности (посвящённый — ¼ POW, послушник — ½ POW, жрец — ¾ POW, верховный жрец — POW). Интенсивность = Преданность / 10. Бросок Воззвания: крит — 0 MP, успех — полная цена, провал — 0, крит. провал — 1 MP.' },
 ]);
+
+/** Школы, у которых есть каталог заклинаний (в отличие от анимизма, где работают духи). */
+export const SPELL_SCHOOLS = Object.freeze(MAGIC_SCHOOLS.filter((s) => s.kind === 'spells'));
+
+export function getSchool(id) {
+  return MAGIC_SCHOOLS.find((s) => s.id === id) ?? null;
+}
 
 export const THEISM_RANKS = Object.freeze([
   { id: 'lay', name: 'Мирянин', reserve: 0 },
@@ -146,8 +153,12 @@ export const SORCERY_SPELLS = Object.freeze({
   },
 });
 
-export const SPELL_LISTS = Object.freeze({ folk: FOLK_SPELLS, theism: MIRACLES, mysticism: MYSTIC_TALENTS, sorcery: SORCERY_SPELLS });
+const SPELL_CATALOGS = { folk: FOLK_SPELLS, theism: MIRACLES, mysticism: MYSTIC_TALENTS, sorcery: SORCERY_SPELLS };
+export const SPELL_LISTS = Object.freeze(Object.fromEntries(SPELL_SCHOOLS.map((s) => [s.id, SPELL_CATALOGS[s.id]])));
 export const ALL_SPELLS = Object.freeze({ ...FOLK_SPELLS, ...MIRACLES, ...MYSTIC_TALENTS, ...SORCERY_SPELLS });
+
+/** Виды сил духов, которые умеет исполнять движок (_applySpiritAbility). */
+export const SPIRIT_ABILITY_KINDS = Object.freeze(['strike', 'sap', 'fatigue', 'fear', 'blind', 'root', 'heal', 'bless']);
 
 // ─────────────────────────────── Духи ───────────────────────────────
 
@@ -257,10 +268,13 @@ export function bindingLimit(bindingSkill) {
 export function defaultMagicState() {
   const skills = {};
   for (const s of MAGIC_SKILLS) skills[s.id] = 0;
+  const spells = {};
+  for (const school of SPELL_SCHOOLS) spells[school.id] = [];
+  spells.spirits = [];
   return {
     skills,
     theismRank: 'lay',
-    spells: { folk: [], theism: [], sorcery: [], mysticism: [], spirits: [] },
+    spells,
     effects: [],
   };
 }

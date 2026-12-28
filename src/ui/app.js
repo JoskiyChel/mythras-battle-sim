@@ -9,7 +9,7 @@ import {
 } from '../data/scenarios.js';
 import { QUICK_LESSONS } from '../data/scenarios.js';
 import {
-  ALL_SPELLS, FOLK_SPELLS, MIRACLES, MYSTIC_TALENTS, SORCERY_SPELLS, SPELL_LISTS, THEISM_RANKS, getSpell, getSpirit,
+  ALL_SPELLS, FOLK_SPELLS, MAGIC_SCHOOLS, MIRACLES, MYSTIC_TALENTS, SORCERY_SPELLS, SPELL_LISTS, THEISM_RANKS, getSpell, getSpirit,
 } from '../data/magic.js';
 import { REACH_CATEGORY_NAMES, reachRadius } from '../core/geometry.js';
 import { isEdgedMeleeWeapon } from '../data/weapons.js';
@@ -2332,13 +2332,7 @@ function openMagicModal(actorId) {
   const info = battle.magicInfo(actorId);
   if (!actor || !info) return;
   const isActive = battle.state.activeActor === actor.uid && !battle.state.finished;
-  const schoolOrder = [
-    ['folk', 'Народная магия', 'sparkle'],
-    ['animism', 'Анимизм и духи', 'eye'],
-    ['mysticism', 'Мистицизм', 'star'],
-    ['sorcery', 'Колдовство', 'book'],
-    ['theism', 'Теизм', 'flag'],
-  ];
+  const schoolOrder = MAGIC_SCHOOLS.map((s) => [s.id, s.sectionTitle, s.uiIcon, s.kind]);
   const card = (kind, s) => {
     const disabled = !isActive || !s.available;
     const reason = !isActive ? 'Сейчас не ваш ход' : s.reason;
@@ -2350,9 +2344,9 @@ function openMagicModal(actorId) {
       <button class="btn btn-sm ${disabled ? 'btn-outline' : 'btn-gold'}" type="button" data-cast-kind="${kind}" data-cast-id="${esc(s.id)}" ${disabled ? 'disabled' : ''}>${icon('sparkle')} Сотворить</button>
     </div>`;
   };
-  const blocks = schoolOrder.map(([school, title, iconName]) => {
+  const blocks = schoolOrder.map(([school, title, iconName, kind]) => {
     let cards = '';
-    if (school === 'animism') {
+    if (kind === 'spirits') {
       cards = info.spirits.map((s) => card('spirit', s)).join('');
     } else {
       cards = info.lists[school].filter((s) => s.known).map((s) => card(school, s)).join('');

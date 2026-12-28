@@ -8,7 +8,9 @@ import {
   CONTROLLERS, MAPS, SIDES, SCENARIOS, controllerById, getMap, sideById,
 } from '../data/scenarios.js';
 import { esc, icon } from './icons.js';
-import { ALL_SPELLS, SPIRITS, THEISM_RANKS, getSpell, getSpirit } from '../data/magic.js';
+import { ALL_SPELLS, SPIRITS, SPELL_SCHOOLS, THEISM_RANKS, getSpell, getSpirit } from '../data/magic.js';
+import { SHEET_SKILLS } from '../data/skills.js';
+import { WEAPON_EFFECT_SHORT_LABELS, PROPERTY_LABELS } from '../data/weapons.js';
 
 export { MAPS, ROSTER_LIST, CONTROLLERS, SIDES, SCENARIOS };
 
@@ -463,10 +465,7 @@ export function feedHtml(battle) {
 }
 
 // ─────────────────────────── Лист бойца ───────────────────────────
-const STD_SKILLS = [
-  ['athletics', 'Атлетика'], ['brawn', 'Грубая сила'], ['endurance', 'Выносливость'],
-  ['evade', 'Уклонение'], ['willpower', 'Сила воли'], ['perception', 'Восприятие'], ['firstAid', 'Первая помощь'],
-];
+const STD_SKILLS = SHEET_SKILLS.map((s) => [s.id, s.label]);
 
 function healthPct(cur, max) {
   return Math.max(0, Math.min(100, Math.round((cur / max) * 100)));
@@ -507,8 +506,8 @@ function weaponHtml(battle, actor, weapon, out) {
     const reachCat = weapon.reach ?? 0;
     meta.push(`<span class="tag-rule">Досягаемость: ${esc(REACH_CATEGORY_NAMES[reachCat] || '—')} · ${reachRadius(reachCat).toFixed(1)} м</span>`);
   }
-  for (const e of weapon.effects || []) meta.push(`<span class="tag-rule tag-rule--blood">${esc(WEAPON_EFFECT_NAMES[e] || e)}</span>`);
-  for (const p of weapon.properties || []) meta.push(`<span class="tag-rule">${esc(PROPERTY_NAMES[p] || p)}</span>`);
+  for (const e of weapon.effects || []) meta.push(`<span class="tag-rule tag-rule--blood">${esc(WEAPON_EFFECT_SHORT_LABELS[e] || e)}</span>`);
+  for (const p of weapon.properties || []) meta.push(`<span class="tag-rule">${esc(PROPERTY_LABELS[p] || p)}</span>`);
   if (!weapon.natural) meta.push(`<span class="tag-rule">Прочность ${weapon.hp}/${weapon.maxHp} · AP ${weapon.ap}</span>`);
   const guardClass = state.tone === 'ok' ? ' weapon-state--ok' : state.tone === 'warn' ? ' weapon-state--warn' : '';
   return `<div class="weapon-card${state.tone === 'bad' ? ' is-unavailable' : ''}" title="${esc(weapon.description || '')}">
@@ -520,14 +519,6 @@ function weaponHtml(battle, actor, weapon, out) {
     <div class="weapon-state${guardClass}">${icon(state.icon)}${esc(state.text)} <span class="muted" style="margin-left:auto">${esc(style.name)} ${style.value}%</span></div>
   </div>`;
 }
-
-const WEAPON_EFFECT_NAMES = {
-  push: 'Толчок', bleed: 'Кровотечение', stun: 'Оглушение', sunder: 'Раскалывание', impale: 'Пронзание', entangle: 'Опутывание',
-};
-const PROPERTY_NAMES = {
-  rangedParry: 'Парирует снаряды', passive: 'Пассивный блок', brace: 'Упор', thrown: 'Метательное', defensive: 'Защитное',
-  flexible: 'Гибкое', entangling: 'Захватывающее', twoHanded: 'Двуручное',
-};
 
 function inspectorAlertsHtml(battle, actor) {
   const c = actor.conditions;
@@ -686,7 +677,7 @@ export function inspectorHtml(battle, ui) {
   const m = actor.magic;
   let magicCard = '';
   if (m) {
-    const knownSpells = ['folk', 'theism', 'mysticism', 'sorcery'].flatMap((school) => (m.spells?.[school] || []).map((id) => ({ school, spell: getSpell(school, id) }))).filter((x) => x.spell);
+    const knownSpells = SPELL_SCHOOLS.flatMap((school) => (m.spells?.[school.id] || []).map((id) => ({ school: school.id, spell: getSpell(school.id, id) }))).filter((x) => x.spell);
     const knownSpirits = (m.spells?.spirits || []).map((id) => getSpirit(id)).filter(Boolean);
     const effRows = (m.effects || []).map((e) => `<div class="skill-row"><span>${icon('sparkle')} ${esc(e.name)}${e.targetId !== actor.uid ? ` → ${esc(battle.actor(e.targetId)?.name ?? '')}` : ''}</span><b>${esc(battle.actor(e.sourceId)?.name ?? '—')}</b></div>`).join('');
     if (knownSpells.length || knownSpirits.length || effRows || Object.values(m.skills || {}).some((v) => v > 0)) {

@@ -13,8 +13,10 @@ import {
 import { REACH_CATEGORY_NAMES, reachRadius } from '../core/geometry.js';
 import { icon, esc } from './icons.js';
 import {
-  MAGIC_SKILLS, SPELL_LISTS, SPIRITS, SPIRIT_TYPES, SPIRITS_BY_TYPE, THEISM_RANKS, MAGIC_SCHOOLS,
+  MAGIC_SKILLS, SPELL_LISTS, SPELL_SCHOOLS, SPIRITS, SPIRIT_TYPES, SPIRITS_BY_TYPE, THEISM_RANKS,
 } from '../data/magic.js';
+import { COMBAT_SKILLS } from '../data/skills.js';
+import { WEAPON_EFFECT_META, PROPERTY_META } from '../data/weapons.js';
 
 const clone = (v) => structuredClone(v);
 const num = (v) => (Number.isFinite(Number(v)) ? Number(v) : 0);
@@ -32,21 +34,9 @@ const ART_OPTIONS = [
   ['assets/tokens/zombie.svg', 'Мертвец'],
 ];
 
-const SKILL_DEFS = [
-  ['athletics', 'Атлетика'], ['brawn', 'Грубая сила'], ['endurance', 'Выносливость'],
-  ['evade', 'Уклонение'], ['willpower', 'Сила воли'], ['perception', 'Восприятие'],
-  ['firstAid', 'Первая помощь'], ['acrobatics', 'Акробатика'], ['unarmed', 'Навык «Без оружия»'],
-];
-
-const WEAPON_EFFECT_OPTIONS = [
-  ['bleed', 'Кровотечение'], ['impale', 'Пронзание'], ['stun', 'Оглушение локации'],
-  ['sunder', 'Раскалывание'], ['push', 'Толчок'], ['entangle', 'Опутывание'],
-];
-const PROPERTY_OPTIONS = [
-  ['rangedParry', 'Парирует снаряды'], ['brace', 'Упор'], ['flexible', 'Гибкое'],
-  ['entangling', 'Запутывающее'], ['twoHanded', 'Двуручное'], ['defensive', 'Защитное'],
-  ['thrown', 'Метательное'], ['firearm', 'Огнестрельное'], ['siege', 'Осадное'], ['cavalry', 'Верховое (кавалерийское)'],
-];
+const SKILL_DEFS = COMBAT_SKILLS.map((s) => [s.id, s.label]);
+const WEAPON_EFFECT_OPTIONS = Object.entries(WEAPON_EFFECT_META).map(([id, m]) => [id, m.label]);
+const PROPERTY_OPTIONS = Object.entries(PROPERTY_META).map(([id, m]) => [id, m.label]);
 const SIZE_NAMES = ['Маленькое', 'Среднее', 'Большое', 'Огромное', 'Громадное'];
 const HANDS_OPTIONS = [
   ['r', 'Правая рука'], ['l', 'Левая рука'], ['both', 'Двумя руками'], ['none', 'Без рук (природное)'],
@@ -175,7 +165,7 @@ function draftFromTemplate(tpl) {
 function magicDraftFrom(src) {
   const skills = {};
   for (const s of MAGIC_SKILLS) skills[s.id] = num(src?.skills?.[s.id]);
-  const spells = { folk: [], theism: [], mysticism: [], sorcery: [], spirits: [] };
+  const spells = Object.fromEntries([...SPELL_SCHOOLS.map((s) => [s.id, []]), ['spirits', []]]);
   for (const key of Object.keys(spells)) {
     if (Array.isArray(src?.spells?.[key])) spells[key] = src.spells[key].filter((id) => key === 'spirits' ? SPIRITS.some((s) => s.id === id) : Boolean(SPELL_LISTS[key]?.[id]));
   }
@@ -440,13 +430,10 @@ function buildTemplate(d) {
     magic: {
       skills: Object.fromEntries(MAGIC_SKILLS.map((s) => [s.id, int(d.magic?.skills?.[s.id])])),
       theismRank: THEISM_RANKS.some((r) => r.id === d.magic?.theismRank) ? d.magic.theismRank : 'lay',
-      spells: {
-        folk: [...(d.magic?.spells?.folk || [])],
-        theism: [...(d.magic?.spells?.theism || [])],
-        mysticism: [...(d.magic?.spells?.mysticism || [])],
-        sorcery: [...(d.magic?.spells?.sorcery || [])],
-        spirits: [...(d.magic?.spells?.spirits || [])],
-      },
+      spells: Object.fromEntries([
+        ...SPELL_SCHOOLS.map((s) => [s.id, [...(d.magic?.spells?.[s.id] || [])]]),
+        ['spirits', [...(d.magic?.spells?.spirits || [])]],
+      ]),
     },
     weapons: d.weapons.map((w) => {
       const natural = w.baseDef.kind === 'natural';
@@ -536,7 +523,7 @@ function previewHtml(d) {
     ${(() => {
     const mg = d.magic;
     if (!mg) return '';
-    const names = ['folk', 'theism', 'mysticism', 'sorcery'].flatMap((sc) => (mg.spells?.[sc] || []).map((id) => SPELL_LISTS[sc]?.[id]?.name)).filter(Boolean);
+    const names = SPELL_SCHOOLS.flatMap((sc) => (mg.spells?.[sc.id] || []).map((id) => SPELL_LISTS[sc.id]?.[id]?.name)).filter(Boolean);
     const spNames = (mg.spells?.spirits || []).map((id) => SPIRITS.find((s) => s.id === id)?.name).filter(Boolean);
     const anySkill = Object.values(mg.skills || {}).some((v) => num(v) > 0);
     if (!names.length && !spNames.length && !anySkill) return '';
@@ -693,12 +680,12 @@ function magicHtml(d) {
     const boxes = items.map((sp) => `<label class="editor-tag-check${sp.hostile ? ' is-hostile' : ''}" title="${esc(sp.desc)}"><input type="checkbox" data-edit-path="magic.spells.spirits" data-edit-list="1" value="${esc(sp.id)}" ${knownSpirits.includes(sp.id) ? 'checked' : ''}><span>${esc(sp.name)} <em class="muted">· POW ${sp.pow} · Инт. ${sp.intensity}${sp.hostile ? ' · враждебный' : ''}</em></span></label>`).join('');
     return `<details class="magic-spirit-group"${count ? ' open' : ''}><summary><b>${esc(type.name)}</b> <span class="muted">${count ? `выбрано: ${count}` : ''}</span><small>${esc(type.desc)}</small></summary><div class="magic-pick-list">${boxes}</div></details>`;
   }).join('');
-  const limits = `MP=${pow}; резерв преданности ${reserve} MP (${esc(rank.name)}); предел POW духа ${limit} (Связывание ${binding}%); теизм: Интенсивность ${Math.max(1, Math.floor(num(m.skills?.devotion) / 10))}; колдовство: Интенсивность ${Math.max(1, Math.floor(num(m.skills?.invocation) / 10))}, пул формирования ${Math.floor(num(m.skills?.shaping) / 10)}; мистицизм: макс. Интенсивность ${Math.floor(num(m.skills?.mysticism) / 20)}, вместимость ${Math.floor(num(m.skills?.meditation) / 10)}, активных талантов до ${Math.floor(pow / 2)}.`;
+  const limits = `MP=${pow}; резерв преданности ${reserve} MP (${esc(rank.name)}); предел POW духа ${limit} (Связывание ${binding}%); теизм: Интенсивность ${Math.max(1, Math.floor(num(m.skills?.devotion) / 10))}; колдовство: Интенсивность ${Math.max(1, Math.floor(num(m.skills?.invocation) / 10))}, пул формирования ${Math.ceil(num(m.skills?.shaping) / 10)}; мистицизм: макс. Интенсивность ${Math.floor(num(m.skills?.mysticism) / 20)}, вместимость ${Math.floor(num(m.skills?.meditation) / 10)}, активных талантов до ${Math.floor(pow / 2)}.`;
   return `<div class="magic-rank-row">${selectField('Ранг в культе (для теизма)', 'magic.theismRank', m.theismRank, THEISM_RANKS.map((r) => [r.id, `${r.name} · резерв ${Math.round(r.reserve * 100)}% POW`]))}<div class="editor-field editor-field--note"><span class="field-label">Производные магии</span><small class="editor-hint">${esc(limits)}</small></div></div>
     <div class="editor-subhead">Магические навыки (0–300%)</div>
     <div class="editor-skills-grid">${skillInputs}</div>
     <div class="editor-subhead">Известные заклинания</div>
-    <div class="magic-pick-groups">${group('folk', 'Народная магия', 'sparkle')}${group('theism', 'Теизм · чудеса', 'flag')}${group('mysticism', 'Мистицизм · таланты', 'star')}${group('sorcery', 'Колдовство', 'book')}</div>
+    <div class="magic-pick-groups">${SPELL_SCHOOLS.slice().sort((a, b) => a.editorOrder - b.editorOrder).map((s) => group(s.id, s.editorTitle, s.uiIcon)).join('')}</div>
     <div class="editor-subhead">Связанные духи <span class="muted">· выбрано ${knownSpirits.length} из ${SPIRITS.length}</span></div>
     <div class="magic-spirit-groups">${spiritGroups}</div>
     <div class="editor-hint" style="margin-top:9px">${icon('info')} Бойцы без магических навыков и существ играются как обычно. MP восстанавливаются только в новом бою; снятие своей магии в бою — свободное действие.</div>`;
