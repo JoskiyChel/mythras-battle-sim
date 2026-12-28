@@ -36,6 +36,11 @@ import {
   woundLevel,
 } from './rules.js';
 import { parseFormula } from './dice.js';
+import { MAGIC_DERIVED_MODIFIERS } from './magic/derived.js';
+import { getSpellExtension, isSpellExtension } from './magic/registry.js';
+import './magic/extensions.js';
+import { getEffectExtension, getEffectExtensions } from './combat/effects.js';
+import { STATE_VERSION, CONDITION_DEFAULTS, prepareSavedState } from './state.js';
 import { getMap, getScenario, controllerById, spawnCells } from '../data/scenarios.js';
 import { makeCombatant } from '../data/roster.js';
 import { WEAPONS, isEdgedMeleeWeapon, makeUnarmedWeapon } from '../data/weapons.js';
@@ -213,7 +218,7 @@ export class Battle {
 
   static fromActors(meta, actors, rng = Math.random) {
     const state = {
-      version: 2,
+      version: STATE_VERSION,
       mode: meta.mode ?? 'scenario',
       scenarioId: meta.scenarioId ?? null,
       title: meta.title ?? 'Схватка',
@@ -677,11 +682,12 @@ export class Battle {
     target.skills.evade = base.evade;
     target.moveBase = base.moveBase;
     target.dm = structuredClone(base.dm);
+    const derivedKeys = Object.keys(MAGIC_DERIVED_MODIFIERS);
     const effects = target.magic?.effects ?? [];
     const winners = {};
     effects.forEach((e, i) => {
       const m = e.mods || {};
-      for (const key of ['styleMul', 'evadeMul', 'speed', 'dmSteps']) {
+      for (const key of derivedKeys) {
         if (m[key] === undefined || m[key] === null || m[key] === 0) continue;
         const prev = winners[key];
         const inten = Number(e.intensity) || 1;
@@ -689,29 +695,24 @@ export class Battle {
       }
     });
     let any = false;
-    const w = (key) => winners[key]?.effect.mods[key];
-    if (winners.styleMul) {
+    const ctx = {
+      baseStyle: (id) => base.styles.find((x) => x.id === id)?.value,
+      baseEvade: base.evade,
+      baseMove: base.moveBase,
+      baseDm: base.dm,
+    };
+    for (const [key, def] of Object.entries(MAGIC_DERIVED_MODIFIERS)) {
+      const win = winners[key];
+      if (!win) continue;
       any = true;
-      for (const s of target.styles) s.value = Math.max(0, Math.round(s.value * w('styleMul')));
-    }
-    if (winners.evadeMul) {
-      any = true;
-      target.skills.evade = Math.max(0, Math.round((target.skills.evade ?? 0) * w('evadeMul')));
-    }
-    if (winners.speed) {
-      any = true;
-      target.moveBase = Math.max(1, target.moveBase + w('speed'));
-    }
-    if (winners.dmSteps) {
-      any = true;
-      target.dm = shiftDamageModifier(target.dm, w('dmSteps'));
+      def.apply(target, win.effect.mods[key], ctx);
     }
     if (!any) delete target.magicBase;
   }
 
   /** Подготавливает базовые значения перед добавлением усиления; пересчёт выполнит _addMagicEffect. */
   _applyMagicMods(target, mods) {
-    if (mods.styleMul || mods.evadeMul || mods.speed || mods.dmSteps) this._ensureMagicBase(target);
+    if (Object.keys(MAGIC_DERIVED_MODIFIERS).some((key) => mods[key])) this._ensureMagicBase(target);
     return {};
   }
 
@@ -931,9 +932,40 @@ export class Battle {
     this._completeActiveTurn(actor);
   }
 
+  /** Путь для заклинаний-расширений: общие проверки делает движок, поведение — зарегистрированный обработчик. */
+  _castSpellExtension(school, spellId, opts = {}) {
+    const def = getSpellExtension(spellId);
+    if (!def || def.school !== school) throw new BattleError('Заклинание не поддерживается движком.');
+    const actor = this._assertActive(opts.actorId ?? this.state.activeActor);
+    this._assertAP(actor, 1);
+    normalizeMagic(actor);
+    if (actor.conditions.casting) throw new BattleError('Боец уже занят сотворением другого заклинания.');
+    if (actor.conditions.blockCastTurns > 0) throw new BattleError(`Серьёзное ранение: нельзя начинать заклинания ещё ${actor.conditions.blockCastTurns} ход(ов).`);
+    const spell = this._assertSpellKnown(actor, school, spellId, SPELL_LISTS[school]);
+    const ctx = {
+      battle: this, actor, spell, def, opts, rng: this.rng,
+      target: (targetId, options) => this._magicTarget(actor, targetId, options),
+      finish: () => this._finishCast(actor),
+      log: (entry) => this._log(entry),
+      magicLog: (spellObj, check, cost, text) => this._magicLogResult(actor, spellObj ?? spell, check, cost, text),
+      addMagicEffect: (target, data) => this._addMagicEffect(target, data),
+      removeMagicBySpell: (target, schoolId, id) => this._applyMagicRemoveBySpell(target, schoolId, id),
+      spellArmor: (target) => this._spellArmor(target),
+      spendAP: (a, n) => this._spendAP(a, n),
+      conditionGrade: (a, options) => this._baseConditionGrade(a, options),
+    };
+    const result = def.execute(ctx);
+    if (!result || typeof result !== 'object') throw new BattleError('Обработчик заклинания не вернул результат.');
+    if (result.success === undefined) result.success = true;
+    if (result.ok === undefined) result.ok = true;
+    if (result.spell === undefined) result.spell = spell.name;
+    return result;
+  }
+
   // ── Народная магия ──
 
   castFolkSpell(spellId, { actorId, weaponUid, targetId, locKey } = {}) {
+    if (isSpellExtension(spellId)) return this._castSpellExtension('folk', spellId, { actorId, weaponUid, targetId, locKey });
     const actor = this._assertActive(actorId ?? this.state.activeActor);
     this._assertAP(actor, 1);
     normalizeMagic(actor);
@@ -1056,6 +1088,7 @@ export class Battle {
   // ── Теизм ──
 
   castMiracle(miracleId, { actorId, targetId, locKey } = {}) {
+    if (isSpellExtension(miracleId)) return this._castSpellExtension('theism', miracleId, { actorId, targetId, locKey });
     const actor = this._assertActive(actorId ?? this.state.activeActor);
     this._assertAP(actor, 1);
     normalizeMagic(actor);
@@ -1174,6 +1207,7 @@ export class Battle {
   // ── Мистицизм ──
 
   castMysticTalent(talentId, { actorId } = {}) {
+    if (isSpellExtension(talentId)) return this._castSpellExtension('mysticism', talentId, { actorId });
     const actor = this._assertActive(actorId ?? this.state.activeActor);
     this._assertAP(actor, 1);
     normalizeMagic(actor);
@@ -1233,6 +1267,7 @@ export class Battle {
   static SORCERY_RANGE_MULT = Object.freeze([0, 1, 5, 10, 50, 100, 500, 1000, 5000, 10000, 15000]);
 
   castSorcery(spellId, { actorId, targetId, shaping = {}, resume = false } = {}) {
+    if (isSpellExtension(spellId)) return this._castSpellExtension('sorcery', spellId, { actorId, targetId, shaping, resume });
     const actor = this._assertActive(actorId ?? this.state.activeActor);
     this._assertAP(actor, 1);
     normalizeMagic(actor);
@@ -3056,6 +3091,28 @@ export class Battle {
       ] : [],
     }), exchange.defenderSuccess && counters.length > 0, !exchange.defenderSuccess ? 'Нужна успешная защита' : 'У атакующего нет доступных эффектов для предугадывания'));
 
+    // Расширения спецэффектов: добавляют свои пункты в общий список без правки этой функции.
+    const extensionCtx = {
+      battle: this, exchange, attacker, target, weapon, baseWeapon, parryWeapon,
+      attackerCheck: exchange.attackerCheck, defenderCheck: exchange.defenderCheck,
+      attSuccess, defSuccess, attCrit, defCrit, isRanged, bodyHit, unarmed,
+      targetPart: exchange.targetPart ?? 'body',
+    };
+    for (const def of getEffectExtensions()) {
+      const list = def.side === 'attacker' ? A : D;
+      const opt = zero(def.id, def.name, def.side, {
+        group: def.group,
+        stackable: Boolean(def.stackable),
+        maxCount: def.maxCount ?? (def.stackable ? 99 : 1),
+        special: Boolean(def.special),
+        desc: def.desc || EFFECT_DESCRIPTIONS[def.id] || '',
+      });
+      if (typeof def.params === 'function') opt.params = def.params(extensionCtx) || [];
+      const enabled = Boolean(def.available(extensionCtx));
+      const reason = enabled ? '' : (typeof def.reason === 'function' ? def.reason(extensionCtx) : (def.reason ?? 'Недоступно'));
+      list.push(set(opt, enabled, reason));
+    }
+
     const winner = exchange.diff.winner;
     if (exchange.stray) {
       return {
@@ -3981,6 +4038,17 @@ export class Battle {
     if (counterInfo?.triggered) result.counterTriggered = counterInfo.triggered;
     if (counterInfo?.prepared) result.counterPrepared = counterInfo.prepared;
 
+    // Расширения спецэффектов: onSelect — до расчёта урона.
+    const extBaseCtx = {
+      battle: this, state: s, exchange: ex, attacker, target, weapon, baseWeapon, parryWeapon,
+      result, A, D, addEffect, log: (entry) => this._log(entry), rng: this.rng,
+      isRanged, isThrown, bodyHit, locKey: null, loc: null, hpDamage: 0,
+    };
+    for (const id of [...Object.keys(A), ...Object.keys(D)]) {
+      const def = getEffectExtension(id);
+      if (typeof def?.onSelect === 'function') def.onSelect(extBaseCtx);
+    }
+
     // Подменить цель: критический провал атакующего перенаправляется в постороннего.
     if (D.substituteTarget) {
       const newTarget = this.actor(D.substituteTarget.newTargetId);
@@ -4581,6 +4649,17 @@ export class Battle {
           });
         }
       }
+      // Расширения спецэффектов: modifyDamage — можно изменить hpDamage, stages и notes до применения урона.
+      for (const id of [...Object.keys(A), ...Object.keys(D)]) {
+        const def = getEffectExtension(id);
+        if (typeof def?.modifyDamage !== 'function') continue;
+        const mctx = {
+          ...extBaseCtx, stages, locKey, loc, dmg, notes, location: loc,
+          hpDamage, armorBefore, effectiveAp, coveredAp, spellAp,
+        };
+        def.modifyDamage(mctx);
+        if (Number.isFinite(mctx.hpDamage)) hpDamage = Math.max(0, Math.round(mctx.hpDamage));
+      }
       stages.afterArmor = hpDamage;
       stages.hpDamage = hpDamage;
       result.damage = { ...stages, text: dmg.text, weaponRoll: dmg.weaponRoll, dmRoll: dmg.dmRoll, impale: dmg.impale ?? null, notes };
@@ -4720,6 +4799,11 @@ export class Battle {
       } else if (surrenderedByDefender) {
         this._log({ type: 'effect', tone: 'gold', title: 'Атака остановлена', text: `${attacker.name} сдаётся, удар не нанесён.` });
       }
+    }
+    // Расширения спецэффектов: onFinish — после всех эффектов обмена, до завершения хода.
+    for (const id of [...Object.keys(A), ...Object.keys(D)]) {
+      const def = getEffectExtension(id);
+      if (typeof def?.onFinish === 'function') def.onFinish({ ...extBaseCtx, hpDamage: result.hpDamage, stages: result.damage });
     }
     // Толчок при перенаправленном ударе по оружию не имеет смысла.
     // 5. Завершение.
@@ -6240,53 +6324,6 @@ function spawnForSide(map, side, occupied, placed = []) {
 
 /** Восстанавливает бой из сохранения localStorage. */
 export function restoreBattle(state, rng = Math.random) {
-  if (!state || !Array.isArray(state.actors)) throw new Error('Некорректное сохранение боя.');
-  const copy = deepClone(state);
-  copy.pendingExchange = null;
-  copy.flurry = copy.flurry ?? null;
-  copy.pendingRiposte = copy.pendingRiposte ?? null;
-  copy.riposteSeq = copy.riposteSeq ?? 0;
-  const legacy = (copy.version ?? 1) < 2;
-  for (const actor of copy.actors) {
-    const c = actor.conditions ?? (actor.conditions = {});
-    const defaults = {
-      dead: false, unconscious: false, incapacitated: false, prone: false, surrendered: false, fled: false,
-      bleeding: false, dying: null, stabilized: false, stunnedLimbs: {}, disabledLimbs: {},
-      blockAttackTurns: 0, blockCastTurns: 0, blockRangedTurns: 0, blindedTurns: 0, rootedTurns: 0, braced: false,
-      grappledBy: null, grappling: null, entangled: null,
-      outmaneuveredBy: null, outmaneuveredRound: 0, riposte: null,
-      scars: [],
-      surprised: false, surpriseUsed: false, noOffenseRound: 0,
-      mounted: false, crouching: false, inCover: null, casting: null, counters: [],
-    };
-    for (const [k, v] of Object.entries(defaults)) {
-      if (c[k] === undefined) c[k] = typeof v === 'object' && v !== null ? structuredClone(v) : v;
-    }
-    actor.skills = actor.skills ?? {};
-    if (actor.turnStart === undefined) actor.turnStart = null;
-    if (actor.riding === undefined) actor.riding = Number(actor.skills?.riding) || 0;
-    if (actor.mountId === undefined) actor.mountId = null;
-    if (actor.mount === undefined) actor.mount = actor.mountId && getMount(actor.mountId) ? structuredClone(getMount(actor.mountId)) : null;
-    if (actor.mount && !Number.isFinite(actor.mount.hp)) actor.mount.hp = actor.mount.hp?.max ?? actor.mount.maxHp ?? 0;
-    normalizeMagic(actor);
-    if (!actor.magic.devotionReserve || actor.magic.devotionReserve.max === undefined) {
-      const reserve = devotionReserveMax(actor.stats?.pow ?? 0, actor.magic.theismRank);
-      actor.magic.devotionReserve = { current: reserve, max: reserve };
-    }
-    if (actor.magic.devotionReserve.current === undefined) actor.magic.devotionReserve.current = actor.magic.devotionReserve.max;
-    if (actor.magic.devotionReserve.max === undefined) actor.magic.devotionReserve.max = actor.magic.devotionReserve.current;
-    for (const w of actor.weapons ?? []) {
-      if (w.reloadBonus === undefined) w.reloadBonus = 0;
-      if (w.grabbedBy === undefined) w.grabbedBy = null;
-      if (w.embeddedIn === undefined) w.embeddedIn = null;
-      if (w.entanglingTarget === undefined) w.entanglingTarget = null;
-    }
-    if (!(actor.weapons ?? []).some((w) => w.fallbackUnarmed || w.unarmed)) {
-      actor.weapons = actor.weapons ?? [];
-      actor.weapons.push(makeUnarmedWeapon());
-    }
-    if (legacy) actor.pos = { x: (actor.pos?.x ?? 0) + 0.5, y: (actor.pos?.y ?? 0) + 0.5 };
-  }
-  copy.version = 2;
+  const copy = prepareSavedState(state);
   return new Battle(copy, rng);
 }

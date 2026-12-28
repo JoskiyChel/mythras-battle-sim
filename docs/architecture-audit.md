@@ -14,7 +14,16 @@
 - `createBattleFromScenario` читает `mode`/`tutorial` из данных сценария; фоны карт в `normalizeCustomMap` и `mapEditor.js` выводятся из `MAPS`;
 - исправлен мелкий баг редактора: пул формирования в подсказке теперь округляется вверх (`ceil`), как в движке.
 
-Фазы 2–3 (реестры поведения эффектов и заклинаний, конвейер сложности, нормализаторы состояния, распил `app.js`, CI) пока не начаты.
+Фаза 2 и Фаза 3 выполнены в ветке `architecture/phase-2-3` (поверх `architecture/phase-1`):
+
+- **Реестр спецэффектов** `src/core/combat/effects.js`: `registerEffect(def)` добавляет пункт в `getEffectOptions` и вызывает хуки `onSelect` → `modifyDamage` → `onFinish` в `applyExchange`; новый эффект не требует правок этих методов. Встроенные 35 веток пока остаются legacy и могут переноситься в реестр постепенно.
+- **Реестр заклинаний** `src/core/magic/registry.js` + `src/core/magic/extensions.js`: `registerSpellExtension(def)` перехватывает каст в начале `castFolkSpell`/`castMiracle`/`castMysticTalent`/`castSorcery`, общие проверки (ОД, занятость, ранение, известность) делает движок, а `openCastDialog` поддерживает расширения через `input.target`. Новое заклинание = запись в каталоге + модуль-обработчик, без правки legacy-веток.
+- **Реестр производных модификаторов магии** `src/core/magic/derived.js`: `_recomputeMagicDerived` и `_applyMagicMods` обходят реестр `MAGIC_DERIVED_MODIFIERS`, а не список из четырёх ключей.
+- **Состояние и миграции** `src/core/state.js`: `STATE_VERSION = 3`, `CONDITION_DEFAULTS`, `STATE_MIGRATIONS` (v1→v2 — сдвиг старых координат, v2→v3), `migrateState`, `normalizeSavedActor`, `prepareSavedState`; `restoreBattle` и `makeCombatant` используют единый источник дефолтов условий.
+- **Тесты:** 134 unit-теста; добавлены `tests/extensions.test.mjs` (реестры эффектов/заклинаний/производных модификаторов) и `tests/state.test.mjs` (миграции состояния), `tests/contracts.test.mjs` расширен.
+- **Инфраструктура:** список CSS в `scripts/build.mjs` выводится из `index.html`; добавлен GitHub Actions workflow `.github/workflows/ci.yml` (unit + сборка на ubuntu, три e2e-набора на windows-latest с Edge); справочник вынесен в отдельный модуль `src/ui/reference.js`.
+
+Остаются сопровождающие пункты (не блокируют добавление нового контента): полная миграция legacy-веток эффектов и заклинаний в реестры, полный распил `app.js` на модули модалок (сейчас вынесен только справочник, в `app.js` ≈2870 строк), отдельный конвейер сложности для ситуационных модификаторов и более строгая нормализация пользовательских шаблонов.
 
 ## 1. Краткий вердикт
 

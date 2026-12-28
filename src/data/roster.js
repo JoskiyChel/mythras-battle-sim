@@ -12,6 +12,7 @@ import { ANATOMY } from './anatomy.js';
 import { makeUnarmedWeapon, makeWeapon, WEAPONS } from './weapons.js';
 import { defaultMagicState, devotionReserveMax, normalizeMagic } from './magic.js';
 import { getMount } from './mounts.js';
+import { CONDITION_DEFAULTS } from '../core/state.js';
 
 function armorSet(defaultSpec, overrides = {}) {
   const out = {};
@@ -469,40 +470,7 @@ export function makeCombatant(templateId, { uid, name, side, controller, pos, co
     guard: null,
     aimed: false,
     fatigue: 0,
-    conditions: {
-      prone: false,
-      unconscious: false,
-      dead: false,
-      incapacitated: false,
-      surrendered: false,
-      fled: false,
-      bleeding: false,
-      blockAttackTurns: 0,
-      blockCastTurns: 0,
-      blockRangedTurns: 0,
-      blindedTurns: 0,
-      rootedTurns: 0,
-      stunnedLimbs: {},
-      disabledLimbs: {},
-      dying: null,
-      lastWound: null,
-      braced: false,
-      grappledBy: null,
-      grappling: null,
-      entangled: null,
-      outmaneuveredBy: null,
-      outmaneuveredRound: 0,
-      riposte: null,
-      scars: [],
-      surprised: false,
-      surpriseUsed: false,
-      noOffenseRound: 0,
-      mounted: false,
-      crouching: false,
-      inCover: null,
-      casting: null,
-      counters: [],
-    },
+    conditions: structuredClone(CONDITION_DEFAULTS),
     delaying: false,
     actedThisCycle: false,
     turnStart: null,

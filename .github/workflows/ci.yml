@@ -1,0 +1,43 @@
+name: CI
+
+on:
+  push:
+    branches: [main, 'audit/**', 'architecture/**']
+  pull_request:
+
+jobs:
+  unit:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - run: npm test
+      - run: npm run build
+
+  e2e:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - name: Start dev server
+        shell: pwsh
+        run: |
+          $p = Start-Process node -ArgumentList 'server.mjs' -PassThru -WindowStyle Hidden
+          Start-Sleep -Seconds 2
+          "SERVER_PID=$($p.Id)" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+      - run: npm run test:e2e
+      - run: npm run test:e2e:extra
+      - run: npm run test:e2e:expanded
+      - name: Stop dev server
+        if: always()
+        shell: pwsh
+        run: |
+          if ($env:SERVER_PID) { Stop-Process -Id $env:SERVER_PID -Force -ErrorAction SilentlyContinue }

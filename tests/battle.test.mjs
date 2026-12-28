@@ -4,6 +4,7 @@ import { Battle, BattleError, createBattleFromScenario, createCustomBattle } fro
 import { makeCombatant } from '../src/data/roster.js';
 import { makeWeapon } from '../src/data/weapons.js';
 import { seqRng, d100, dSeq } from './helpers.mjs';
+import { STATE_VERSION } from '../src/core/state.js';
 
 function freshDuel(seed = 7) {
   let x = seed;
@@ -249,7 +250,7 @@ test('Свободное перемещение: метры, препятств�
   const battle = Battle.fromActors({ title: 'Тест', mapId: map, objectiveSide: 'blue' }, [a, dummy], () => 0.1);
   battle.state.activeActor = 'a';
   a.ap.current = 3;
-  assert.equal(battle.state.version, 2);
+  assert.equal(battle.state.version, STATE_VERSION);
   assert.equal(battle.moveInfo('a').enabled, true);
   assert.equal(battle.moveInfo('a').speed, 6);
   assert.equal(battle.canMoveTo('a', 3, 1).ok, true);

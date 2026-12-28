@@ -10,15 +10,11 @@ await rm(dist, { recursive: true, force: true });
 await mkdir(dist, { recursive: true });
 await cp(path.join(root, 'assets'), path.join(dist, 'assets'), { recursive: true });
 
-const cssFiles = [
-  'assets/fonts/fonts.css',
-  'src/styles/base.css',
-  'src/styles/landing.css',
-  'src/styles/game.css',
-  'src/styles/flows.css',
-  'src/styles/editor.css',
-  'src/styles/unslop.css',
-];
+// Единый источник истины для списка стилей — index.html: подключайте новый CSS там,
+// сборка подхватит его автоматически в порядке ссылок.
+let html = await readFile(path.join(root, 'index.html'), 'utf8');
+const cssFiles = [...html.matchAll(/^\s*<link rel="stylesheet" href="([^"]+)">\r?$/gm)].map((m) => m[1]);
+if (!cssFiles.length) throw new Error('В index.html не найдено подключённых таблиц стилей.');
 const cssParts = [];
 for (const rel of cssFiles) {
   let css = await readFile(path.join(root, rel), 'utf8');
@@ -42,7 +38,6 @@ const result = await esbuild.build({
 });
 const js = result.outputFiles[0].text.replaceAll('</script', '<\\/script');
 
-let html = await readFile(path.join(root, 'index.html'), 'utf8');
 // Убираем внешние ссылки на стили и скрипт — они будут встроены.
 html = html.replace(/^\s*<link rel="stylesheet" href="(?:assets\/fonts\/fonts\.css|src\/styles\/[^"]+)">\r?\n/gm, '');
 html = html.replace(/^\s*<script type="module" src="src\/main\.js"><\/script>\r?\n?/m, '');

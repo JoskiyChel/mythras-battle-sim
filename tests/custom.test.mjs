@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { STATE_VERSION } from '../src/core/state.js';
 
 // Изолированное хранилище для Node: roster.js и editor.js используют localStorage браузера.
 class MemoryStorage {
@@ -320,7 +321,7 @@ test('Восстановление старого сохранения: верс
     for (const w of a.weapons) { delete w.reloadBonus; delete w.grabbedBy; delete w.entanglingTarget; }
   }
   const b = restoreBattle(legacy, () => 0.5);
-  assert.equal(b.state.version, 2);
+  assert.equal(b.state.version, STATE_VERSION);
   assert.equal(b.state.pendingExchange, null);
   assert.equal(b.state.pendingRiposte, null);
   assert.equal(b.state.flurry, null);

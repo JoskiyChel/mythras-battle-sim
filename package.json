@@ -8,7 +8,7 @@
     "dev": "node server.mjs",
     "start": "node server.mjs",
     "build": "node scripts/build.mjs",
-    "test": "node --test tests/rules.test.mjs tests/battle.test.mjs tests/custom.test.mjs tests/magic.test.mjs tests/maps.test.mjs tests/expanded.test.mjs tests/audit-fixes.test.mjs tests/contracts.test.mjs",
+    "test": "node --test tests/rules.test.mjs tests/battle.test.mjs tests/custom.test.mjs tests/magic.test.mjs tests/maps.test.mjs tests/expanded.test.mjs tests/audit-fixes.test.mjs tests/contracts.test.mjs tests/extensions.test.mjs tests/state.test.mjs",
     "test:e2e": "node tests/e2e.mjs",
     "test:e2e:extra": "node tests/e2e-extra.mjs",
     "test:e2e:expanded": "node tests/e2e-expanded.mjs"
